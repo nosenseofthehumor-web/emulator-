@@ -1,0 +1,6 @@
+{
+  "name": "DroidPocket",
+  "description": "Lightweight browser-based Android emulator and APK sandbox built for Vercel hosting with low-memory process hibernation and drag-and-drop file transfers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
