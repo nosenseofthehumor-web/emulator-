@@ -83,8 +83,16 @@ export const BrowserApp: React.FC<BrowserAppProps> = ({ dark }) => {
           className="w-full h-full border-0"
         />
       </div>
-      <div className={`px-3 py-1 text-[10px] border-t ${dark ? 'border-slate-800 bg-slate-900 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-        Note: Sites with X-Frame-Options headers block iframe embedding.
+      <div className={`px-3 py-1.5 text-[10px] border-t flex items-center justify-between gap-2 ${dark ? 'border-slate-800 bg-slate-900 text-slate-400' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
+        <span className="truncate">Sites with X-Frame-Options (e.g. Google) block iframe embedding.</span>
+        <a
+          href={activeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-emerald-600 dark:text-emerald-400 font-medium whitespace-nowrap shrink-0 hover:underline"
+        >
+          Open Tab
+        </a>
       </div>
     </div>
   );

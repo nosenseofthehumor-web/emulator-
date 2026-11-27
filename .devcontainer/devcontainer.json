@@ -1,0 +1,19 @@
+{
+  "name": "DroidPocket Cloud Android (Redroid + WebSocket Bridge)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "20"
+    }
+  },
+  "forwardPorts": [7860],
+  "portsAttributes": {
+    "7860": {
+      "label": "DroidPocket ADB WebSocket Bridge",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y android-tools-adb && echo 'Ready! Run bash cloud-android/start.sh to boot Android + bridge.'",
+  "remoteUser": "vscode"
+}
