@@ -1,0 +1,542 @@
+2026-11-27 16:08:53.194Z: Host information
+2026-11-27 16:08:53.194Z: ----------------
+2026-11-27 16:08:53.194Z: OS: Ubuntu 22.04.5 LTS (stable release)
+2026-11-27 16:08:53.195Z: Image details: https://github.com/github/codespaces-host-images/blob/main/README.md
+2026-11-27 16:08:53.195Z: ----------------
+
+=================================================================================
+2026-11-27 16:08:53.197Z: Configuration starting...
+2026-11-27 16:08:53.208Z: Cloning...
+
+=================================================================================
+2026-11-27 16:08:53.242Z: Creating container...
+2026-11-27 16:08:53.242Z: Cleaning up docker images...
+2026-11-27 16:08:54.213Z: $ devcontainer up --id-label Type=codespaces --workspace-folder /var/lib/docker/codespacemount/workspace/emulator- --mount type=bind,source=/.codespaces/agent/mount/cache,target=/vscode --user-data-folder /var/lib/docker/codespacemount/.persistedshare --container-data-folder .vscode-remote/data/Machine --container-system-data-folder /var/vscode-remote --log-level trace --log-format json --update-remote-user-uid-default never --mount-workspace-git-root false --omit-config-remote-env-from-metadata --skip-non-blocking-commands --skip-post-create --remove-existing-container --config "/var/lib/docker/codespacemount/workspace/emulator-/.devcontainer/devcontainer.json" --override-config /root/.codespaces/shared/merged_devcontainer.json --default-user-env-probe loginInteractiveShell --container-session-data-folder /workspaces/.codespaces/.persistedshare/devcontainers-cli/cache --secrets-file /root/.codespaces/shared/user-secrets-envs.json
+2026-11-27 16:08:54.363Z: @devcontainers/cli 0.83.3. Node.js v18.20.8. linux 6.8.0-1070-azure x64.
+2026-11-27 16:08:55.038Z: Resolving Feature dependencies for 'ghcr.io/devcontainers/features/docker-in-docker:2'...
+2026-11-27 16:08:56.011Z: Resolving Feature dependencies for 'ghcr.io/devcontainers/features/node:1'...
+2026-11-27 16:08:56.552Z: Soft-dependency 'ghcr.io/devcontainers/features/common-utils' is not required.  Removing from installation order...
+2026-11-27 16:08:56.553Z: Soft-dependency 'ghcr.io/devcontainers/features/common-utils' is not required.  Removing from installation order...
+2026-11-27 16:08:56.915Z: Files to omit: ''
+2026-11-27 16:08:57.270Z: Files to omit: ''
+2026-11-27 16:08:57.288Z: $ubuntu --build-arg _DEV_CONTAINERS_IMAGE_USER=root --build-arg _DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp --target dev_containers_target_stage -f /tmp/devcontainercli-root/container-features/0.83.3-1795795735034/Dockerfile.extended -t vsc-emulator--4229c7ca67932132cf68a318ab154ddc91e8db31c2f7baeb4bb85ad9256f4fce-features /var/lib/docker/codespacemount/.persistedshare/empty-folder
+2026-11-27 16:08:57.577Z: #0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.extended
+#1 transferring dockerfile:
+2026-11-27 16:08:57.790Z: #1 transferring dockerfile: 4.48kB done
+#1 DONE 0.1s
+2026-11-27 16:08:57.790Z: 
+#2 [internal] load .dockerignore
+#2 transferring context: 2B done
+#2 DONE 0.1s
+
+#3 [context dev_containers_feature_content_source] load .dockerignore
+#3 transferring dev_containers_feature_content_source: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load metadata for mcr.microsoft.com/devcontainers/base:ubuntu
+2026-11-27 16:08:57.970Z: #4 DONE 0.4s
+2026-11-27 16:08:58.110Z: 
+#5 [context dev_containers_feature_content_source] load from client
+#5 transferring dev_containers_feature_content_source: 115.88kB done
+#5 DONE 0.0s
+
+#6 [dev_containers_feature_content_normalize 1/3] FROM mcr.microsoft.com/devcontainers/base:ubuntu@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742
+#6 resolve mcr.microsoft.com/devcontainers/base:ubuntu@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742 0.0s done
+#6 sha256:96aae9022e0e1b310a415e7c2ff1b435d853e8eabb2711cc70f4ad4010cc81b7 0B / 389B 0.1s
+#6 sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742 1.61kB / 1.61kB done
+#6 sha256:e02d275946e2a7e1038966e4f0e903ea0540642e7b584996dabce47b5ee69f41 17.61kB / 17.61kB done
+#6 sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb0 0B / 19.49MB 0.1s
+#6 sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28 0B / 42.17MB 0.1s
+#6 sha256:94b16432ea2c3aba5fa0bf349ed94a3486947a1c36f02392512ab1815eebc58e 2.38kB / 2.38kB done
+2026-11-27 16:08:58.216Z: #6 sha256:96aae9022e0e1b310a415e7c2ff1b435d853e8eabb2711cc70f4ad4010cc81b7 389B / 389B 0.1s done
+#6 sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb0 2.44MB / 19.49MB 0.2s
+#6 sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28 25.17MB / 42.17MB 0.2s
+#6 sha256:8bda1b6b6f1e915543621678d83746dd33a404465520be57f495dc4b4b54b00a 0B / 1.30kB 0.2s
+2026-11-27 16:08:58.410Z: #6 sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb0 19.49MB / 19.49MB 0.4s
+#6 sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28 42.17MB / 42.17MB 0.4s
+#6 sha256:8bda1b6b6f1e915543621678d83746dd33a404465520be57f495dc4b4b54b00a 1.30kB / 1.30kB 0.3s done
+2026-11-27 16:08:58.710Z: #6 sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb0 19.49MB / 19.49MB 0.6s done
+#6 sha256:43fa07ef40d1152321097a5adc4f5f2f7ffe0e8becaadb77d4bbf136c6e9fcaa 0B / 520.66kB 0.7s
+#6 sha256:6352de388942bbcf3676a07435788a768de1123fbdfb273527ca46ce8a0471ca 0B / 415B 0.7s
+2026-11-27 16:08:58.810Z: #6 sha256:43fa07ef40d1152321097a5adc4f5f2f7ffe0e8becaadb77d4bbf136c6e9fcaa 520.66kB / 520.66kB 0.8s
+#6 sha256:6352de388942bbcf3676a07435788a768de1123fbdfb273527ca46ce8a0471ca 415B / 415B 0.8s
+2026-11-27 16:08:59.451Z: #6 sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28 42.17MB / 42.17MB 1.3s done
+#6 sha256:43fa07ef40d1152321097a5adc4f5f2f7ffe0e8becaadb77d4bbf136c6e9fcaa 520.66kB / 520.66kB 1.4s done
+#6 sha256:6352de388942bbcf3676a07435788a768de1123fbdfb273527ca46ce8a0471ca 415B / 415B 1.4s done
+2026-11-27 16:08:59.452Z: #6 sha256:78aabc16033940e90103b25d47cca415180d43241341dfcba59ed2e4e0458608 0B / 134B 1.4s
+#6 sha256:12f5974d950ed8bb8ae68de39618d56bd03dd5d22c4638ee9a9114d3b6c81824 0B / 223B 1.4s
+#6 extracting sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28
+2026-11-27 16:08:59.570Z: #6 sha256:78aabc16033940e90103b25d47cca415180d43241341dfcba59ed2e4e0458608 134B / 134B 1.5s done
+#6 sha256:12f5974d950ed8bb8ae68de39618d56bd03dd5d22c4638ee9a9114d3b6c81824 223B / 223B 1.5s
+#6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 0B / 89.87MB 1.5s
+#6 sha256:537f1dcb58fce35f6b845f1b1328133969b4a740c40924b96c5b65b57b554567 0B / 233B 1.5s
+2026-11-27 16:08:59.694Z: #6 sha256:12f5974d950ed8bb8ae68de39618d56bd03dd5d22c4638ee9a9114d3b6c81824 223B / 223B 1.5s done
+#6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 9.44MB / 89.87MB 1.6s
+#6 sha256:537f1dcb58fce35f6b845f1b1328133969b4a740c40924b96c5b65b57b554567 233B / 233B 1.5s done
+#6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 0B / 189.90MB 1.6s
+2026-11-27 16:08:59.811Z: #6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 47.96MB / 89.87MB 1.8s2026-11-27 16:08:59.813Z: 
+#6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 33.56MB / 189.90MB 1.8s
+2026-11-27 16:08:59.914Z: #6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 70.25MB / 89.87MB 1.9s
+#6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 51.58MB / 189.90MB 1.9s
+2026-11-27 16:09:00.026Z: #6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 88.08MB / 89.87MB 2.0s2026-11-27 16:09:00.026Z: 
+#6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 69.85MB / 189.90MB 2.0s
+2026-11-27 16:09:00.255Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 94.38MB / 189.90MB 2.2s
+2026-11-27 16:09:00.394Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 113.61MB / 189.90MB 2.3s2026-11-27 16:09:00.394Z: 
+2026-11-27 16:09:00.511Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 145.18MB / 189.90MB 2.5s2026-11-27 16:09:00.511Z: 
+2026-11-27 16:09:00.643Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 170.92MB / 189.90MB 2.6s
+2026-11-27 16:09:00.809Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 189.90MB / 189.90MB 2.8s
+2026-11-27 16:09:02.152Z: #6 sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 89.87MB / 89.87MB 4.0s done
+2026-11-27 16:09:03.710Z: #6 extracting sha256:517b871c26eac1b24d47992388bcc20e2afba3643a89e8c4a3921bfa5e1d1d28 4.2s done
+2026-11-27 16:09:05.410Z: #6 sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 189.90MB / 189.90MB 7.3s done
+2026-11-27 16:09:05.575Z: #6 extracting sha256:96aae9022e0e1b310a415e7c2ff1b435d853e8eabb2711cc70f4ad4010cc81b7 done
+2026-11-27 16:09:07.546Z: #6 extracting sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb02026-11-27 16:09:07.547Z: 
+2026-11-27 16:09:08.322Z: #6 extracting sha256:700e11c150eeb32386eba9fc57749067a3e59f5bf78ecb67d6f19caae7e9ecb0 0.6s done
+2026-11-27 16:09:09.161Z: #6 extracting sha256:8bda1b6b6f1e915543621678d83746dd33a404465520be57f495dc4b4b54b00a
+2026-11-27 16:09:09.289Z: #6 extracting sha256:8bda1b6b6f1e915543621678d83746dd33a404465520be57f495dc4b4b54b00a done
+#6 extracting sha256:43fa07ef40d1152321097a5adc4f5f2f7ffe0e8becaadb77d4bbf136c6e9fcaa 0.0s done
+#6 extracting sha256:6352de388942bbcf3676a07435788a768de1123fbdfb273527ca46ce8a0471ca
+2026-11-27 16:09:09.453Z: #6 extracting sha256:6352de388942bbcf3676a07435788a768de1123fbdfb273527ca46ce8a0471ca done2026-11-27 16:09:09.454Z: 
+#6 extracting sha256:78aabc16033940e90103b25d47cca415180d43241341dfcba59ed2e4e0458608 done
+#6 extracting sha256:12f5974d950ed8bb8ae68de39618d56bd03dd5d22c4638ee9a9114d3b6c81824 done
+#6 extracting sha256:537f1dcb58fce35f6b845f1b1328133969b4a740c40924b96c5b65b57b554567 done
+#6 extracting sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37
+2026-11-27 16:09:14.169Z: #6 extracting sha256:c89746bb02ed7fbe939a38d045db750320473208b861783d228d133ce67c4a37 4.6s done
+2026-11-27 16:09:19.183Z: #6 extracting sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174
+2026-11-27 16:09:23.751Z: #6 extracting sha256:ae2dfef3c464ae400850b00837e7ddd9c41acad3abb89b3243a505a105500174 4.6s done
+2026-11-27 16:09:33.506Z: #6 DONE 35.5s
+
+#7 [dev_containers_target_stage 2/6] RUN mkdir -p /tmp/dev-container-features
+2026-11-27 16:09:33.755Z: #7 ...
+
+#8 [dev_containers_feature_content_normalize 2/3] COPY --from=dev_containers_feature_content_source devcontainer-features.builtin.env /tmp/build-features/
+#8 DONE 0.1s
+2026-11-27 16:09:33.904Z: 
+#9 [dev_containers_feature_content_normalize 3/3] RUN chmod -R 0755 /tmp/build-features/
+2026-11-27 16:09:33.949Z: #9 ...
+2026-11-27 16:09:33.950Z: 
+#7 [dev_containers_target_stage 2/6] RUN mkdir -p /tmp/dev-container-features
+#7 DONE 0.4s
+2026-11-27 16:09:34.051Z: 
+#9 [dev_containers_feature_content_normalize 3/3] RUN chmod -R 0755 /tmp/build-features/
+#9 DONE 0.4s
+
+#10 [dev_containers_target_stage 3/6] COPY --from=dev_containers_feature_content_normalize /tmp/build-features/ /tmp/dev-container-features
+#10 DONE 0.1s
+
+#11 [dev_containers_target_stage 4/6] RUN echo "_CONTAINER_USER_HOME=$( (command -v getent >/dev/null 2>&1 && getent passwd 'root' || grep -E '^root|^[^:]*:[^:]*:root:' /etc/passwd || ********) | cut -d: -f6)" >> /tmp/dev-container-features/devcontainer-features.builtin.env && echo "_REMOTE_USER_HOME=$( (command -v getent >/dev/null 2>&1 && getent passwd 'vscode' || grep -E '^vscode|^[^:]*:[^:]*:vscode:' /etc/passwd || ********) | cut -d: -f6)" >> /tmp/dev-container-features/devcontainer-features.builtin.env
+2026-11-27 16:09:34.354Z: #11 DONE 0.3s
+2026-11-27 16:09:34.502Z: 
+#12 [dev_containers_target_stage 5/6] RUN --mount=type=bind,from=dev_containers_feature_content_source,source=docker-in-docker_0,target=/tmp/build-features-src/docker-in-docker_0     cp -ar /tmp/build-features-src/docker-in-docker_0 /tmp/dev-container-features  && chmod -R 0755 /tmp/dev-container-features/docker-in-docker_0  && cd /tmp/dev-container-features/docker-in-docker_0  && chmod +x ./devcontainer-features-install.sh  && ./devcontainer-features-install.sh  && rm -rf /tmp/dev-container-features/docker-in-docker_0
+2026-11-27 16:09:34.605Z: #12 0.253 ===========================================================================
+#12 0.253 Feature       : Docker (Docker-in-Docker)
+#12 0.253 Description   : Create child containers *inside* a container, independent from the host's docker instance. Installs Docker extension in the container along with needed CLIs.
+#12 0.253 Id            : ghcr.io/devcontainers/features/docker-in-docker
+#12 0.253 Version       : 2.17.0
+#12 0.253 Documentation : ********/devcontainers/features/tree/main/src/docker-in-docker
+#12 0.253 Options       :
+#12 0.253     VERSION="latest"
+#12 0.253     MOBY="********"
+#12 0.253     MOBYBUILDXVERSION="latest"
+#12 0.253     DOCKERDASHCOMPOSEVERSION="v2"
+#12 0.253     AZUREDNSAUTODETECTION="********"
+#12 0.253     DOCKERDEFAULTADDRESSPOOL=""
+#12 0.253     INSTALLDOCKERBUILDX="********"
+#12 0.253     INSTALLDOCKERCOMPOSESWITCH="false"
+#12 0.253     DISABLEIP6TABLES="false"
+#12 0.253 ===========================================================================
+2026-11-27 16:09:34.709Z: #12 0.285 (!) The 'moby' option is not supported on ubuntu 'resolute' because 'moby-cli' and related system packages are not available in that distribution.
+#12 0.285 (!) To continue, either set the feature option '"moby": false' or use a different base image.
+#12 0.286 ERROR: Feature "Docker (Docker-in-Docker)" (ghcr.io/devcontainers/features/docker-in-docker) failed to install! Look at the documentation at ********/devcontainers/features/tree/main/src/docker-in-docker for help troubleshooting this error.
+#12 ERROR: process "/bin/sh -c cp -ar /tmp/build-features-src/docker-in-docker_0 /tmp/dev-container-features  && chmod -R 0755 /tmp/dev-container-features/docker-in-docker_0  && cd /tmp/dev-container-features/docker-in-docker_0  && chmod +x ./devcontainer-features-install.sh  && ./devcontainer-features-install.sh  && rm -rf /tmp/dev-container-features/docker-in-docker_0" did not complete successfully: exit code: 1
+------
+ > [dev_containers_target_stage 5/6] RUN --mount=type=bind,from=dev_containers_feature_content_source,source=docker-in-docker_0,target=/tmp/build-features-src/docker-in-docker_0     cp -ar /tmp/build-features-src/docker-in-docker_0 /tmp/dev-container-features  && chmod -R 0755 /tmp/dev-container-features/docker-in-docker_0  && cd /tmp/dev-container-features/docker-in-docker_0  && chmod +x ./devcontainer-features-install.sh  && ./devcontainer-features-install.sh  && rm -rf /tmp/dev-container-features/docker-in-docker_0:
+0.253     DOCKERDASHCOMPOSEVERSION="v2"
+0.253     AZUREDNSAUTODETECTION="********"
+0.253     DOCKERDEFAULTADDRESSPOOL=""
+0.253     INSTALLDOCKERBUILDX="********"
+0.253     INSTALLDOCKERCOMPOSESWITCH="false"
+0.253     DISABLEIP6TABLES="false"
+0.253 ===========================================================================
+0.285 (!) The 'moby' option is not supported on ubuntu 'resolute' because 'moby-cli' and related system packages are not available in that distribution.
+0.285 (!) To continue, either set the feature option '"moby": false' or use a different base image.
+0.286 ERROR: Feature "Docker (Docker-in-Docker)" (ghcr.io/devcontainers/features/docker-in-docker) failed to install! Look at the documentation at ********/devcontainers/features/tree/main/src/docker-in-docker for help troubleshooting this error.
+------
+2026-11-27 16:09:34.711Z: Dockerfile.extended:24
+--------------------
+  23 |     ENV DOCKER_BUILDKIT="1"
+  24 | >>> RUN --mount=type=bind,from=dev_containers_feature_content_source,source=docker-in-docker_0,target=/tmp/build-features-src/docker-in-docker_0 \
+  25 | >>>     cp -ar /tmp/build-features-src/docker-in-docker_0 /tmp/dev-container-features \
+  26 | >>>  && chmod -R 0755 /tmp/dev-container-features/docker-in-docker_0 \
+  27 | >>>  && cd /tmp/dev-container-features/docker-in-docker_0 \
+  28 | >>>  && chmod +x ./devcontainer-features-install.sh \
+  29 | >>>  && ./devcontainer-features-install.sh \
+  30 | >>>  && rm -rf /tmp/dev-container-features/docker-in-docker_0
+  31 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c cp -ar /tmp/build-features-src/docker-in-docker_0 /tmp/dev-container-features  && chmod -R 0755 /tmp/dev-container-features/docker-in-docker_0  && cd /tmp/dev-container-features/docker-in-docker_0  && chmod +x ./devcontainer-features-install.sh  && ./devcontainer-features-install.sh  && rm -rf /tmp/dev-container-features/docker-in-docker_0" did not complete successfully: exit code: 1
+2026-11-27 16:09:34.725Z: Stop: Run: docker buildx build --load --build-arg BUILDKIT_INLINE_CACHE=1 --build-context dev_containers_feature_content_source=/tmp/devcontainercli-root/container-features/0.83.3-1795795735034 --build-arg _DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu --build-arg _DEV_CONTAINERS_IMAGE_USER=root --build-arg _DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp --target dev_containers_target_stage -f /tmp/devcontainercli-root/container-features/0.83.3-1795795735034/Dockerfile.extended -t vsc-emulator--4229c7ca67932132cf68a318ab154ddc91e8db31c2f7baeb4bb85ad9256f4fce-features /var/lib/docker/codespacemount/.persistedshare/empty-folder
+2026-11-27 16:09:34.727Z: Error: Command failed: docker buildx build --load --build-arg BUILDKIT_INLINE_CACHE=1 --build-context dev_containers_feature_content_source=/tmp/devcontainercli-root/container-features/0.83.3-1795795735034 --build-arg _DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu --build-arg _DEV_CONTAINERS_IMAGE_USER=root --build-arg _DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp --target dev_containers_target_stage -f /tmp/devcontainercli-root/container-features/0.83.3-1795795735034/Dockerfile.extended -t vsc-emulator--4229c7ca67932132cf68a318ab154ddc91e8db31c2f7baeb4bb85ad9256f4fce-features /var/lib/docker/codespacemount/.persistedshare/empty-folder
+2026-11-27 16:09:34.728Z:     at U9 (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:467:1277)
+2026-11-27 16:09:34.728Z:     at RL (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:467:1021)
+2026-11-27 16:09:34.728Z:     at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+2026-11-27 16:09:34.731Z: {"outcome":"error","message":"Command failed: docker buildx build --load --build-arg BUILDKIT_INLINE_CACHE=1 --build-context dev_containers_feature_content_source=/tmp/devcontainercli-root/container-features/0.83.3-1795795735034 --build-arg _DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu --build-arg _DEV_CONTAINERS_IMAGE_USER=root --build-arg _DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp --target dev_containers_target_stage -f /tmp/devcontainercli-root/container-features/0.83.3-1795795735034/Dockerfile.extended -t vsc-emulator--4229c7ca67932132cf68a318ab154ddc91e8db31c2f7baeb4bb85ad9256f4fce-features /var/lib/docker/codespacemount/.persistedshare/empty-folder","description":"An error occurred setting up the container."}
+2026-11-27 16:09:34.735Z:     at async AZ (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:485:3870)
+2026-11-27 16:09:34.735Z:     at async uC (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:485:4989)
+2026-11-27 16:09:34.735Z:     at async L5 (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:666:205)
+2026-11-27 16:09:34.735Z:     at async G5 (/.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:665:15084)
+2026-11-27 16:09:34.737Z:     at async /.codespaces/agent/bin/node_modules/@devcontainers/cli/dist/spec-node/devContainersSpecCLI.js:485:1188
+2026-11-27 16:09:34.743Z: devcontainer process exited with exit code 1
+
+====================================== ERROR ====================================
+2026-11-27 16:09:34.749Z: Failed to create container.
+=================================================================================
+2026-11-27 16:09:34.750Z: Error: Command failed: docker buildx build --load --build-arg BUILDKIT_INLINE_CACHE=1 --build-context dev_containers_feature_content_source=/tmp/devcontainercli-root/container-features/0.83.3-1795795735034 --build-arg _DEV_CONTAINERS_BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu --build-arg _DEV_CONTAINERS_IMAGE_USER=root --build-arg _DEV_CONTAINERS_FEATURE_CONTENT_SOURCE=dev_container_feature_content_temp --target dev_containers_target_stage -f /tmp/devcontainercli-root/container-features/0.83.3-1795795735034/Dockerfile.extended -t vsc-emulator--4229c7ca67932132cf68a318ab154ddc91e8db31c2f7baeb4bb85ad9256f4fce-features /var/lib/docker/codespacemount/.persistedshare/empty-folder
+2026-11-27 16:09:34.750Z: Error code: 1302 (UnifiedContainersErrorFatalCreatingContainer)
+
+====================================== ERROR ====================================
+2026-11-27 16:09:34.760Z: Container creation failed.
+=================================================================================
+2026-11-27 16:09:34.770Z: 
+
+===================================== WARNING ===================================
+2026-11-27 16:09:34.771Z: Creating recovery container.
+=================================================================================
+
+=================================================================================
+2026-11-27 16:09:42.930Z: Creating container...
+2026-11-27 16:09:42.972Z: $ devcontainer up --id-label Type=codespaces --workspace-folder /var/lib/docker/codespacemount/workspace/emulator- --mount type=bind,source=/.codespaces/agent/mount/cache,target=/vscode --user-data-folder /var/lib/docker/codespacemount/.persistedshare --container-data-folder .vscode-remote/data/Machine --container-system-data-folder /var/vscode-remote --log-level trace --log-format json --update-remote-user-uid-default never --mount-workspace-git-root false --omit-config-remote-env-from-metadata --skip-non-blocking-commands --skip-post-create --config "/var/lib/docker/codespacemount/workspace/emulator-/.devcontainer/devcontainer.json" --override-config /root/.codespaces/shared/merged_devcontainer.json --default-user-env-probe loginInteractiveShell --container-session-data-folder /workspaces/.codespaces/.persistedshare/devcontainers-cli/cache --secrets-file /root/.codespaces/shared/user-secrets-envs.json
+2026-11-27 16:09:43.122Z: @devcontainers/cli 0.83.3. Node.js v18.20.8. linux 6.8.0-1070-azure x64.
+2026-11-27 16:09:43.860Z: $alpine -c echo Container started
+2026-11-27 16:09:43.886Z: Unable to find image 'mcr.microsoft.com/devcontainers/base:alpine' locally
+2026-11-27 16:09:44.133Z: alpine: Pulling from devcontainers/base
+2026-11-27 16:09:44.220Z: 
+[1A2026-11-27 16:09:44.220Z: [2K
+74c614fb2c68: Pulling fs layer 
+[1B
+[1A[2K
+d7bb6c83ea41: Pulling fs layer 
+[1B
+[1A[2K
+79f54506f5da: Pulling fs layer 
+[1B
+[1A2026-11-27 16:09:44.220Z: [2K
+6f43afdfc413: Pulling fs layer 
+[1B
+[1A[2K
+c7e3704abf26: Pulling fs layer 
+[1B
+[1A[2K
+cd765b497864: Pulling fs layer 
+[1B
+[1A[2K
+448850f7b3aa: Pulling fs layer 
+[1B[3A2026-11-27 16:09:44.220Z: [2K
+c7e3704abf26: Waiting 
+2026-11-27 16:09:44.221Z: [3B[2A[2K
+2026-11-27 16:09:44.222Z: cd765b497864: Waiting 
+[2B[1A[2K
+448850f7b3aa: Waiting 
+[1B[4A[2K
+6f43afdfc413: Waiting 
+[4B2026-11-27 16:09:44.323Z: [7A[2K
+2026-11-27 16:09:44.323Z: 74c614fb2c68: Downloading  48.35kB/3.853MB
+[7B2026-11-27 16:09:44.324Z: [5A[2K
+79f54506f5da: Downloading     135B/135B
+[5B[5A[2K
+79f54506f5da: Verifying Checksum 
+[5B[5A[2K
+79f54506f5da: Download complete 
+[5B2026-11-27 16:09:44.340Z: [7A[2K
+74c614fb2c68: Verifying Checksum 
+[7B[7A[2K
+74c614fb2c68: Download complete 
+[7B2026-11-27 16:09:44.347Z: [6A[2K2026-11-27 16:09:44.347Z: 
+d7bb6c83ea41: Downloading     408B/408B
+[6B[6A[2K
+d7bb6c83ea41: Verifying Checksum 
+[6B[6A[2K
+d7bb6c83ea41: Download complete 
+[6B[7A[2K
+74c614fb2c68: Extracting  65.54kB/3.853MB
+[7B2026-11-27 16:09:44.435Z: [4A[2K
+6f43afdfc413: Downloading     223B/223B
+[4B2026-11-27 16:09:44.436Z: [4A[2K
+6f43afdfc413: Verifying Checksum 
+[4B[4A[2K
+6f43afdfc413: Download complete 
+[4B2026-11-27 16:09:44.456Z: [3A2026-11-27 16:09:44.456Z: [2K
+c7e3704abf26: Downloading     233B/233B
+[3B2026-11-27 16:09:44.457Z: [3A[2K2026-11-27 16:09:44.457Z: 
+c7e3704abf26: Verifying Checksum 
+[3B[3A[2K2026-11-27 16:09:44.458Z: 
+c7e3704abf26: Download complete 
+[3B2026-11-27 16:09:44.467Z: [2A[2K
+cd765b497864: Downloading  538.7kB/61.96MB
+[2B2026-11-27 16:09:44.494Z: [7A[2K
+74c614fb2c68: Extracting  262.1kB/3.853MB
+[7B2026-11-27 16:09:44.571Z: [2A[2K
+cd765b497864: Downloading  21.61MB/61.96MB
+[2B2026-11-27 16:09:44.597Z: [7A[2K
+74c614fb2c68: Extracting  1.376MB/3.853MB
+[7B2026-11-27 16:09:44.609Z: [1A[2K
+448850f7b3aa: Downloading  539.5kB/215.8MB
+[1B2026-11-27 16:09:44.685Z: [2A[2K
+cd765b497864: Downloading  38.91MB/61.96MB
+[2B2026-11-27 16:09:44.697Z: [7A[2K2026-11-27 16:09:44.697Z: 
+74c614fb2c68: Extracting  2.621MB/3.853MB
+[7B2026-11-27 16:09:44.722Z: [1A[2K
+448850f7b3aa: Downloading  19.99MB/215.8MB
+[1B2026-11-27 16:09:44.782Z: [2A2026-11-27 16:09:44.782Z: [2K
+cd765b497864: Downloading  55.67MB/61.96MB
+[2B2026-11-27 16:09:44.803Z: [7A[2K
+74c614fb2c68: Extracting  3.736MB/3.853MB
+[7B2026-11-27 16:09:44.810Z: [7A[2K
+74c614fb2c68: Extracting  3.853MB/3.853MB
+[7B2026-11-27 16:09:44.812Z: [7A[2K
+74c614fb2c68: Extracting  3.853MB/3.853MB
+[7B2026-11-27 16:09:44.813Z: [1A[2K
+448850f7b3aa: Downloading  40.53MB/215.8MB
+[1B2026-11-27 16:09:44.850Z: [2A[2K
+cd765b497864: Verifying Checksum 
+[2B2026-11-27 16:09:44.851Z: [2A[2K
+cd765b497864: Download complete 
+[2B2026-11-27 16:09:44.880Z: [7A[2K
+74c614fb2c68: Pull complete 
+[7B2026-11-27 16:09:44.891Z: [6A[2K2026-11-27 16:09:44.892Z: 
+d7bb6c83ea41: Extracting     408B/408B
+[6B[6A[2K
+d7bb6c83ea41: Extracting     408B/408B
+[6B2026-11-27 16:09:44.921Z: [1A[2K
+448850f7b3aa: Downloading     60MB/215.8MB
+[1B2026-11-27 16:09:45.019Z: [1A2026-11-27 16:09:45.020Z: [2K
+448850f7b3aa: Downloading  79.46MB/215.8MB
+[1B2026-11-27 16:09:45.123Z: [1A2026-11-27 16:09:45.123Z: [2K
+448850f7b3aa: Downloading  92.98MB/215.8MB
+[1B2026-11-27 16:09:45.223Z: [1A[2K
+448850f7b3aa: Downloading  114.1MB/215.8MB
+[1B2026-11-27 16:09:45.323Z: [1A[2K
+448850f7b3aa: Downloading  132.4MB/215.8MB
+[1B2026-11-27 16:09:45.427Z: [1A[2K
+448850f7b3aa: Downloading  150.3MB/215.8MB
+[1B2026-11-27 16:09:45.532Z: [1A2026-11-27 16:09:45.532Z: [2K
+448850f7b3aa: Downloading  168.7MB/215.8MB
+[1B2026-11-27 16:09:45.633Z: [1A2026-11-27 16:09:45.633Z: [2K
+448850f7b3aa: Downloading  186.5MB/215.8MB
+[1B2026-11-27 16:09:45.732Z: [1A[2K
+448850f7b3aa: Downloading  204.4MB/215.8MB
+[1B2026-11-27 16:09:45.785Z: [1A2026-11-27 16:09:45.785Z: [2K2026-11-27 16:09:45.786Z: 
+448850f7b3aa: Verifying Checksum 
+[1B[1A[2K
+448850f7b3aa: Download complete 
+[1B2026-11-27 16:09:47.567Z: [6A[2K2026-11-27 16:09:47.567Z: 
+d7bb6c83ea41: Pull complete 
+[6B2026-11-27 16:09:47.574Z: [5A2026-11-27 16:09:47.576Z: [2K
+79f54506f5da: Extracting     135B/135B
+2026-11-27 16:09:47.576Z: [5B[5A[2K
+79f54506f5da: Extracting     135B/135B
+[5B2026-11-27 16:09:49.573Z: [5A[2K
+79f54506f5da: Pull complete 
+[5B2026-11-27 16:09:49.579Z: [4A[2K
+6f43afdfc413: Extracting     223B/223B
+[4B[4A[2K
+6f43afdfc413: Extracting     223B/223B
+[4B2026-11-27 16:09:49.612Z: [4A2026-11-27 16:09:49.612Z: [2K
+6f43afdfc413: Pull complete 
+[4B2026-11-27 16:09:49.619Z: [3A[2K
+c7e3704abf26: Extracting     233B/233B
+[3B[3A[2K
+c7e3704abf26: Extracting     233B/233B
+[3B2026-11-27 16:09:49.653Z: [3A[2K2026-11-27 16:09:49.654Z: 
+c7e3704abf26: Pull complete 
+[3B2026-11-27 16:09:49.677Z: [2A[2K
+cd765b497864: Extracting  557.1kB/61.96MB
+[2B2026-11-27 16:09:49.797Z: [2A[2K
+cd765b497864: 2026-11-27 16:09:49.797Z: Extracting  2.785MB/61.96MB
+[2B2026-11-27 16:09:50.012Z: [2A[2K
+2026-11-27 16:09:50.012Z: cd765b497864: Extracting  6.685MB/61.96MB
+[2B2026-11-27 16:09:50.176Z: [2A[2K
+cd765b497864: 2026-11-27 16:09:50.177Z: Extracting  7.242MB/61.96MB
+[2B2026-11-27 16:09:50.297Z: [2A[2K
+cd765b497864: 2026-11-27 16:09:50.297Z: Extracting  10.03MB/61.96MB
+[2B2026-11-27 16:09:50.418Z: [2A[2K
+cd765b497864: Extracting  13.93MB/61.96MB
+[2B2026-11-27 16:09:50.604Z: [2A[2K
+cd765b497864: Extracting  14.48MB/61.96MB
+[2B2026-11-27 16:09:50.704Z: [2A2026-11-27 16:09:50.704Z: [2K
+cd765b497864: Extracting  16.15MB/61.96MB
+[2B2026-11-27 16:09:50.822Z: [2A[2K
+cd765b497864: Extracting  17.83MB/61.96MB
+[2B2026-11-27 16:09:50.921Z: [2A[2K
+cd765b497864: Extracting  22.84MB/61.96MB
+[2B2026-11-27 16:09:51.023Z: [2A[2K
+cd765b497864: Extracting   27.3MB/61.96MB
+[2B2026-11-27 16:09:51.126Z: [2A2026-11-27 16:09:51.127Z: [2K
+cd765b497864: Extracting  31.75MB/61.96MB
+[2B2026-11-27 16:09:51.242Z: [2A[2K
+cd765b497864: Extracting  37.32MB/61.96MB
+[2B2026-11-27 16:09:51.375Z: [2A[2K
+cd765b497864: Extracting  42.89MB/61.96MB
+[2B2026-11-27 16:09:51.494Z: [2A[2K
+cd765b497864: Extracting  45.68MB/61.96MB
+[2B2026-11-27 16:09:51.824Z: [2A[2K
+cd765b497864: Extracting  46.79MB/61.96MB
+[2B2026-11-27 16:09:52.041Z: [2A[2K
+cd765b497864: Extracting  47.91MB/61.96MB
+[2B2026-11-27 16:09:52.211Z: [2A[2K
+2026-11-27 16:09:52.212Z: cd765b497864: Extracting  48.46MB/61.96MB
+[2B2026-11-27 16:09:52.369Z: [2A[2K
+cd765b497864: 2026-11-27 16:09:52.369Z: Extracting  49.02MB/61.96MB
+[2B2026-11-27 16:09:52.531Z: [2A[2K
+cd765b497864: 2026-11-27 16:09:52.531Z: Extracting  50.14MB/61.96MB
+[2B2026-11-27 16:09:52.700Z: [2A2026-11-27 16:09:52.700Z: [2K
+cd765b497864: Extracting  53.48MB/61.96MB
+[2B2026-11-27 16:09:52.862Z: [2A[2K2026-11-27 16:09:52.862Z: 
+cd765b497864: Extracting  54.03MB/61.96MB
+[2B2026-11-27 16:09:53.000Z: [2A[2K2026-11-27 16:09:53.000Z: 
+cd765b497864: Extracting  56.82MB/61.96MB
+[2B2026-11-27 16:09:53.158Z: [2A[2K
+cd765b497864: Extracting  57.93MB/61.96MB
+[2B2026-11-27 16:09:53.379Z: [2A[2K2026-11-27 16:09:53.380Z: 
+cd765b497864: Extracting  58.49MB/61.96MB
+[2B2026-11-27 16:09:53.508Z: [2A[2K
+2026-11-27 16:09:53.508Z: cd765b497864: Extracting  59.05MB/61.96MB
+[2B2026-11-27 16:09:53.586Z: [2A[2K
+cd765b497864: Extracting  61.96MB/61.96MB
+[2B2026-11-27 16:09:56.619Z: [2A2026-11-27 16:09:56.619Z: [2K
+cd765b497864: Pull complete 
+[2B2026-11-27 16:09:56.645Z: [1A[2K
+448850f7b3aa: Extracting  557.1kB/215.8MB
+[1B2026-11-27 16:09:56.749Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:09:56.749Z: Extracting  6.685MB/215.8MB
+[1B2026-11-27 16:09:56.856Z: [1A[2K
+448850f7b3aa: Extracting  13.37MB/215.8MB
+[1B2026-11-27 16:09:56.962Z: [1A[2K
+448850f7b3aa: Extracting   19.5MB/215.8MB
+[1B2026-11-27 16:09:57.067Z: [1A[2K
+448850f7b3aa: Extracting  24.51MB/215.8MB
+[1B2026-11-27 16:09:57.188Z: [1A2026-11-27 16:09:57.189Z: [2K
+448850f7b3aa: Extracting  25.62MB/215.8MB
+[1B2026-11-27 16:09:57.373Z: [1A[2K2026-11-27 16:09:57.373Z: 
+448850f7b3aa: Extracting  26.74MB/215.8MB
+[1B2026-11-27 16:09:57.531Z: [1A[2K
+448850f7b3aa: Extracting  27.85MB/215.8MB
+[1B2026-11-27 16:09:57.652Z: [1A[2K
+2026-11-27 16:09:57.653Z: 448850f7b3aa: Extracting  28.41MB/215.8MB
+[1B2026-11-27 16:09:57.758Z: [1A[2K
+2026-11-27 16:09:57.758Z: 448850f7b3aa: Extracting  28.97MB/215.8MB
+[1B2026-11-27 16:09:57.861Z: [1A2026-11-27 16:09:57.862Z: [2K
+448850f7b3aa: Extracting  29.52MB/215.8MB
+[1B2026-11-27 16:09:57.986Z: [1A2026-11-27 16:09:57.986Z: [2K
+448850f7b3aa: Extracting  30.08MB/215.8MB
+[1B2026-11-27 16:09:58.117Z: [1A[2K
+2026-11-27 16:09:58.119Z: 448850f7b3aa: Extracting  33.42MB/215.8MB
+[1B2026-11-27 16:09:58.234Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:09:58.234Z: Extracting  34.54MB/215.8MB
+[1B2026-11-27 16:09:58.337Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:09:58.337Z: Extracting  40.11MB/215.8MB
+[1B2026-11-27 16:09:58.449Z: [1A[2K2026-11-27 16:09:58.450Z: 
+448850f7b3aa: Extracting  46.24MB/215.8MB
+[1B2026-11-27 16:09:58.551Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:09:58.551Z: Extracting  50.69MB/215.8MB
+[1B2026-11-27 16:09:58.656Z: [1A[2K
+448850f7b3aa: Extracting  55.15MB/215.8MB
+[1B2026-11-27 16:09:58.763Z: [1A[2K
+448850f7b3aa: Extracting  57.93MB/215.8MB
+[1B2026-11-27 16:09:58.869Z: [1A[2K2026-11-27 16:09:58.869Z: 
+448850f7b3aa: Extracting  61.28MB/215.8MB
+[1B2026-11-27 16:09:58.991Z: [1A[2K
+448850f7b3aa: Extracting  64.06MB/215.8MB
+[1B2026-11-27 16:09:59.095Z: [1A[2K
+448850f7b3aa: Extracting   71.3MB/215.8MB
+2026-11-27 16:09:59.096Z: [1B2026-11-27 16:09:59.196Z: [1A[2K
+448850f7b3aa: Extracting  78.54MB/215.8MB
+[1B2026-11-27 16:09:59.330Z: [1A2026-11-27 16:09:59.331Z: [2K
+448850f7b3aa: Extracting  80.77MB/215.8MB
+[1B2026-11-27 16:09:59.455Z: [1A[2K2026-11-27 16:09:59.455Z: 
+448850f7b3aa: Extracting  84.12MB/215.8MB
+[1B2026-11-27 16:09:59.575Z: [1A2026-11-27 16:09:59.575Z: [2K
+448850f7b3aa: Extracting  86.34MB/215.8MB
+[1B2026-11-27 16:09:59.679Z: [1A[2K
+448850f7b3aa: Extracting  87.46MB/215.8MB
+[1B2026-11-27 16:09:59.792Z: [1A2026-11-27 16:09:59.792Z: [2K
+448850f7b3aa: Extracting  88.57MB/215.8MB
+[1B2026-11-27 16:09:59.897Z: [1A[2K
+448850f7b3aa: Extracting  93.59MB/215.8MB
+[1B2026-11-27 16:10:00.003Z: [1A[2K
+2026-11-27 16:10:00.004Z: 448850f7b3aa: Extracting  100.3MB/215.8MB
+[1B2026-11-27 16:10:00.113Z: [1A[2K
+448850f7b3aa: Extracting  105.8MB/215.8MB
+[1B2026-11-27 16:10:00.219Z: [1A[2K
+2026-11-27 16:10:00.219Z: 448850f7b3aa: Extracting  112.5MB/215.8MB
+[1B2026-11-27 16:10:00.319Z: [1A[2K2026-11-27 16:10:00.320Z: 
+448850f7b3aa: Extracting  118.7MB/215.8MB
+[1B2026-11-27 16:10:00.423Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:10:00.424Z: Extracting  124.2MB/215.8MB
+[1B2026-11-27 16:10:00.533Z: [1A[2K
+448850f7b3aa: Extracting    132MB/215.8MB
+[1B2026-11-27 16:10:00.636Z: [1A[2K
+448850f7b3aa: Extracting  138.1MB/215.8MB
+[1B2026-11-27 16:10:00.736Z: [1A[2K
+448850f7b3aa: Extracting  143.7MB/215.8MB
+[1B2026-11-27 16:10:00.842Z: [1A[2K2026-11-27 16:10:00.843Z: 
+448850f7b3aa: Extracting  151.5MB/215.8MB
+[1B2026-11-27 16:10:00.945Z: [1A[2K
+2026-11-27 16:10:00.946Z: 448850f7b3aa: Extracting  158.2MB/215.8MB
+[1B2026-11-27 16:10:01.051Z: [1A[2K
+448850f7b3aa: Extracting  164.9MB/215.8MB
+[1B2026-11-27 16:10:01.151Z: [1A[2K2026-11-27 16:10:01.152Z: 
+448850f7b3aa: Extracting  171.6MB/215.8MB
+[1B2026-11-27 16:10:01.251Z: [1A2026-11-27 16:10:01.251Z: [2K
+448850f7b3aa: Extracting  178.3MB/215.8MB
+[1B2026-11-27 16:10:01.352Z: [1A[2K
+448850f7b3aa: Extracting  184.9MB/215.8MB
+[1B2026-11-27 16:10:01.460Z: [1A[2K
+448850f7b3aa: Extracting  190.5MB/215.8MB
+[1B2026-11-27 16:10:01.565Z: [1A[2K
+2026-11-27 16:10:01.566Z: 448850f7b3aa: Extracting  196.6MB/215.8MB
+[1B2026-11-27 16:10:01.667Z: [1A[2K
+2026-11-27 16:10:01.667Z: 448850f7b3aa: Extracting  202.8MB/215.8MB
+[1B2026-11-27 16:10:01.806Z: [1A[2K
+448850f7b3aa: Extracting  206.7MB/215.8MB
+[1B2026-11-27 16:10:01.974Z: [1A[2K
+448850f7b3aa: Extracting  207.2MB/215.8MB
+[1B2026-11-27 16:10:02.099Z: [1A[2K
+448850f7b3aa: Extracting  208.3MB/215.8MB
+[1B2026-11-27 16:10:02.286Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:10:02.286Z: Extracting  209.5MB/215.8MB
+[1B2026-11-27 16:10:02.427Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:10:02.427Z: Extracting  210.6MB/215.8MB
+[1B2026-11-27 16:10:02.746Z: [1A[2K
+448850f7b3aa: Extracting  212.2MB/215.8MB
+[1B2026-11-27 16:10:02.864Z: [1A[2K
+448850f7b3aa: Extracting  213.4MB/215.8MB
+[1B2026-11-27 16:10:03.140Z: [1A[2K
+448850f7b3aa: Extracting  213.9MB/215.8MB
+[1B2026-11-27 16:10:03.261Z: [1A[2K2026-11-27 16:10:03.261Z: 
+448850f7b3aa: Extracting    215MB/215.8MB
+[1B2026-11-27 16:10:03.526Z: [1A[2K
+448850f7b3aa: 2026-11-27 16:10:03.527Z: Extracting  215.6MB/215.8MB
+[1B2026-11-27 16:10:03.590Z: [1A[2K
+448850f7b3aa: Extracting  215.8MB/215.8MB
+[1B2026-11-27 16:10:13.962Z: [1A[2K
+448850f7b3aa: Pull complete 
+[1B2026-11-27 16:10:13.973Z: Digest: sha256:09cd5cf08f551beff1098a6eab0623d3e779fa5f0544fbf3c45b5c47387ab772
+2026-11-27 16:10:13.978Z: Status: Downloaded newer image for mcr.microsoft.com/devcontainers/base:alpine
+2026-11-27 16:10:14.136Z: Container started
+2026-11-27 16:10:14.377Z: Outcome: success User: vscode WorkspaceFolder: /workspaces/emulator-
+2026-11-27 16:10:14.385Z: devcontainer process exited with exit code 0
+
+=================================================================================
+2026-11-27 16:10:14.774Z: Running blocking commands...
+2026-11-27 16:10:14.837Z: $ devcontainer up --id-label Type=codespaces --workspace-folder /var/lib/docker/codespacemount/workspace/emulator- --mount type=bind,source=/.codespaces/agent/mount/cache,target=/vscode --user-data-folder /var/lib/docker/codespacemount/.persistedshare --container-data-folder .vscode-remote/data/Machine --container-system-data-folder /var/vscode-remote --log-level trace --log-format json --update-remote-user-uid-default never --mount-workspace-git-root false --omit-config-remote-env-from-metadata --skip-non-blocking-commands --expect-existing-container --config "/var/lib/docker/codespacemount/workspace/emulator-/.devcontainer/devcontainer.json" --override-config /root/.codespaces/shared/merged_devcontainer.json --default-user-env-probe loginInteractiveShell --container-session-data-folder /workspaces/.codespaces/.persistedshare/devcontainers-cli/cache --secrets-file /root/.codespaces/shared/user-secrets-envs.json
+2026-11-27 16:10:15.101Z: @devcontainers/cli 0.83.3. Node.js v18.20.8. linux 6.8.0-1070-azure x64.
+2026-11-27 16:10:15.560Z: Outcome: success User: vscode WorkspaceFolder: /workspaces/emulator-
+2026-11-27 16:10:15.572Z: devcontainer process exited with exit code 0
+
+=================================================================================
+2026-11-27 16:10:15.594Z: Configuring codespace...
+
+=================================================================================
+2026-11-27 16:10:15.594Z: Finished configuring codespace.
