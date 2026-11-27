@@ -51,14 +51,15 @@ elif [ -e /dev/kvm ]; then
     -lc '
       set -e
       sudo chown 1300:1301 /dev/kvm 2>/dev/null || true
-      sudo mkdir -p "/opt/android/system-images/android-${TARGET_API}" /opt/android/licenses
-      sudo chown -R 1300:1301 "/opt/android/system-images/android-${TARGET_API}" /opt/android/licenses
-      if [ ! -d "/opt/android/system-images/android-${TARGET_API}/google_apis/x86_64" ]; then
+      sudo mkdir -p "/opt/android/system-images/android-${TARGET_API}" /opt/android/licenses /opt/android/temp
+      sudo chown -R 1300:1301 /opt/android/system-images /opt/android/licenses /opt/android/temp
+      if [ ! -f "/opt/android/system-images/android-${TARGET_API}/google_apis/x86_64/system.img" ]; then
+        rm -rf "/opt/android/system-images/android-${TARGET_API:?}/"* 2>/dev/null || true
         echo "Downloading Android 15 (API ${TARGET_API}) system image via sdkmanager (first run only)..."
-        yes | sdkmanager --licenses >/dev/null 2>&1 || true
-        sdkmanager "system-images;android-${TARGET_API};google_apis;x86_64" || true
+        yes | sdkmanager --sdk_root=/opt/android --licenses >/dev/null 2>&1 || true
+        sdkmanager --sdk_root=/opt/android "system-images;android-${TARGET_API};google_apis;x86_64" || true
       fi
-      SYS_IMG=$(find /opt/android/system-images -mindepth 3 -maxdepth 3 -type d | sort -r | head -n1 | sed "s|/opt/android/||; s|/|;|g")
+      SYS_IMG=$(find /opt/android/system-images -name "system.img" | sort -r | head -n1 | xargs -r dirname | sed "s|/opt/android/||; s|/|;|g")
       echo "Using system image: $SYS_IMG"
       echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
       CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"

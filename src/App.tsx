@@ -209,6 +209,7 @@ export default function App() {
         setDeviceInfo(result.info);
         setRuntimeMode('webadb');
         setNavSection('emulator');
+        setWholeScreen(true);
         showNotice(
           `Connected ${result.info.model}`,
           `Android ${result.info.androidVersion}`,
