@@ -21,8 +21,10 @@ elif grep -q binder /proc/filesystems 2>/dev/null; then
   fi
 fi
 
+echo "[0/3] DroidPocket Cloud Android launcher (v4) - checking Docker..."
 docker rm -f droidpocket-android >/dev/null 2>&1 || true
 docker volume rm -f droidpocket-sysimg35 >/dev/null 2>&1 || true
+docker image prune -f >/dev/null 2>&1 || true
 
 ANDROID_VERSION="${ANDROID_VERSION:-13}"
 
@@ -59,14 +61,17 @@ elif [ -e /dev/kvm ]; then
       echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
       CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"
       if [ -f "$CFG" ]; then
+        sed -i "/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d" "$CFG"
         cat >> "$CFG" <<EOF
 hw.lcd.width=720
 hw.lcd.height=1520
 hw.lcd.density=320
 hw.ramSize=${EMU_RAM}
 hw.keyboard=yes
-disk.dataPartition.size=1536M
+disk.dataPartition.size=1024M
+sdcard.size=256M
 EOF
+        echo "AVD config: $(grep disk.dataPartition.size "$CFG") | Free host space: $(df -m /home/androidusr/.android/avd | awk "NR==2 {print \$4}") MB"
       fi
       CONTAINER_IP=$(hostname -i | cut -d" " -f1)
       socat tcp-listen:5555,bind="$CONTAINER_IP",reuseaddr,fork tcp:127.0.0.1:5555 &
