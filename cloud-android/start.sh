@@ -23,24 +23,63 @@ fi
 
 docker rm -f droidpocket-android >/dev/null 2>&1 || true
 
+ANDROID_VERSION="${ANDROID_VERSION:-15}"
+
 if [ "$HAS_BINDER" -eq 1 ]; then
-  echo "[2/3] Binder detected -> Starting Redroid Android 13 container on port 5555..."
+  echo "[2/3] Binder detected -> Starting Redroid Android ${ANDROID_VERSION} container on port 5555..."
   docker run -d --name droidpocket-android \
     --privileged \
     -p 127.0.0.1:5555:5555 \
-    redroid/redroid:13.0.0-latest \
+    "redroid/redroid:${ANDROID_VERSION}.0.0-latest" \
     androidboot.redroid_width=720 \
     androidboot.redroid_height=1560 \
     androidboot.redroid_dpi=320 \
     androidboot.redroid_gpu_mode=guest
 elif [ -e /dev/kvm ]; then
-  echo "[2/3] KVM detected (no binder) -> Starting Android Emulator container on port 5555..."
+  ANDROID_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_${ANDROID_VERSION}.0}"
+  echo "[2/3] KVM detected -> Starting headless Android ${ANDROID_VERSION} Emulator (${ANDROID_IMAGE}) on port 5555..."
   docker run -d --name droidpocket-android \
+    --privileged \
     --device /dev/kvm \
-    -e EMULATOR_DEVICE="Samsung Galaxy S10" \
-    -e WEB_VNC=false \
+    --shm-size=1g \
+    --entrypoint /bin/bash \
     -p 127.0.0.1:5555:5555 \
-    budtmo/docker-android:emulator_13.0
+    "$ANDROID_IMAGE" \
+    -lc '
+      set -e
+      sudo chown 1300:1301 /dev/kvm 2>/dev/null || true
+      SYS_IMG=$(find /opt/android/system-images -mindepth 3 -maxdepth 3 -type d | head -n1 | sed "s|/opt/android/||; s|/|;|g")
+      echo "Using system image: $SYS_IMG"
+      echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
+      CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"
+      if [ -f "$CFG" ]; then
+        cat >> "$CFG" <<EOF
+hw.lcd.width=720
+hw.lcd.height=1520
+hw.lcd.density=320
+hw.ramSize=3072
+hw.keyboard=yes
+disk.dataPartition.size=6144M
+EOF
+      fi
+      CONTAINER_IP=$(hostname -i | cut -d" " -f1)
+      socat tcp-listen:5555,bind="$CONTAINER_IP",reuseaddr,fork tcp:127.0.0.1:5555 &
+      exec emulator @droidpocket -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 3 -accel on -ports 5554,5555
+    '
+
+  echo "Waiting for Android ${ANDROID_VERSION} to finish booting (usually 45-110s)..."
+  for i in $(seq 1 55); do
+    adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+    BOOTED=$(timeout 3 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    if [ "$BOOTED" = "1" ]; then
+      echo "  Android ${ANDROID_VERSION} booted (READY)!"
+      timeout 5 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
+      break
+    fi
+    echo "  Booting Android ${ANDROID_VERSION} ($i/55)..."
+    sleep 4
+  done
+  adb kill-server >/dev/null 2>&1 || true
 else
   echo "ERROR: Neither Android binder (/dev/binder) nor KVM (/dev/kvm) is exposed by this VM."
   echo "This Codespace host kernel blocks Android virtualization."
@@ -51,6 +90,7 @@ else
 fi
 
 echo "[3/3] Starting WebSocket-to-ADB bridge on port 7860..."
-echo "Wait ~30s for Android to finish booting, ensure port 7860 Visibility is Public,"
+pkill -f "cloud-android/bridge.mjs" 2>/dev/null || true
+echo "Ensure port 7860 Visibility is Public (Protocol: HTTP),"
 echo "then paste your forwarded https://...-7860.app.github.dev URL into DroidPocket."
 exec node "$(dirname "$0")/bridge.mjs"

@@ -1,0 +1,630 @@
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ docker ps -a --filter name=droidpocket-android && docker logs --tail 35 droidpocket-android
+CONTAINER ID   IMAGE                                 COMMAND                  CREATED          STATUS          PORTS                                                                        NAMES
+a375561a1ea0   budtmo/docker-android:emulator_13.0   "sh -c ${APP_PATH}/m…"   21 minutes ago   Up 21 minutes   4723/tcp, 5554/tcp, 5900/tcp, 6080/tcp, 9000/tcp, 127.0.0.1:5555->5555/tcp   droidpocket-android
+2026-11-27 17:26:30,622 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:32,632 INFO spawned: 'vnc_web' with pid 408
+2026-11-27 17:26:33,972 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:26:33,972 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:26:34,974 INFO spawned: 'vnc_web' with pid 413
+2026-11-27 17:26:36,327 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:26:36,327 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:26:37,329 INFO spawned: 'vnc_web' with pid 418
+2026-11-27 17:26:37,659 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:38,661 INFO spawned: 'vnc_web' with pid 422
+2026-11-27 17:26:39,122 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:41,128 INFO spawned: 'vnc_web' with pid 426
+2026-11-27 17:26:42,649 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:26:42,649 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:26:43,654 INFO spawned: 'vnc_web' with pid 430
+2026-11-27 17:26:44,104 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:45,110 INFO spawned: 'vnc_web' with pid 434
+2026-11-27 17:26:45,652 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:47,658 INFO spawned: 'vnc_web' with pid 439
+2026-11-27 17:26:48,937 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:26:48,938 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:26:49,943 INFO spawned: 'vnc_web' with pid 443
+2026-11-27 17:26:50,231 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:51,240 INFO spawned: 'vnc_web' with pid 447
+2026-11-27 17:26:52,673 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:26:52,673 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:26:53,680 INFO spawned: 'vnc_web' with pid 452
+2026-11-27 17:26:54,082 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:55,088 INFO spawned: 'vnc_web' with pid 456
+2026-11-27 17:26:55,497 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:26:57,502 INFO spawned: 'vnc_web' with pid 461
+2026-11-27 17:26:58,157 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:27:01,167 INFO spawned: 'vnc_web' with pid 468
+2026-11-27 17:27:01,521 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:27:02,523 INFO gave up: vnc_web entered FATAL state, too many start retries too quickly
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ docker exec droidpocket-android bash -lc "supervisorctl status; adb devices; (ss -tlpn || netstat -tlpn || true) 2>/dev/null"
+unix:///var/run/supervisor.sock no such file
+List of devices attached
+
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ ls -la /dev/kvm; docker logs droidpocket-android | head -n 60; docker exec droidpocket-android bash -lc "ps aux; ls -la /var/log/supervisor/"
+crw-rw---- 1 root 109 10, 232 Nov 27 17:11 /dev/kvm
+2026-11-27 17:25:09,501 INFO supervisord started with pid 10
+2026-11-27 17:25:09,501 INFO supervisord started with pid 9
+2026-11-27 17:25:09,502 INFO supervisord started with pid 8
+2026-11-27 17:25:10,504 INFO spawned: 'android_port_forward' with pid 12
+2026-11-27 17:25:10,506 INFO spawned: 'd_screen' with pid 13
+2026-11-27 17:25:10,504 INFO spawned: 'appium' with pid 11
+2026-11-27 17:25:10,509 INFO spawned: 'd_wm' with pid 14
+2026-11-27 17:25:10,513 INFO spawned: 'vnc_server' with pid 16
+2026-11-27 17:25:10,515 INFO spawned: 'device' with pid 15
+2026-11-27 17:25:10,519 INFO spawned: 'vnc_web' with pid 18
+2026-11-27 17:25:10,526 INFO spawned: 'log_web_shared' with pid 17
+2026-11-27 17:25:11,508 INFO success: android_port_forward entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: appium entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: d_screen entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: d_wm entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: device entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: vnc_server entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: log_web_shared entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,671 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:25:11,672 INFO exited: appium (exit status 0; expected)
+2026-11-27 17:25:11,672 INFO exited: log_web_shared (exit status 0; expected)
+2026-11-27 17:25:12,530 INFO spawned: 'vnc_web' with pid 29
+2026-11-27 17:25:12,675 INFO spawned: 'log_web_shared' with pid 30
+2026-11-27 17:25:12,753 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:13,925 INFO spawned: 'vnc_web' with pid 33
+2026-11-27 17:25:13,997 INFO success: log_web_shared entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:13,998 INFO exited: log_web_shared (exit status 0; expected)
+2026-11-27 17:25:14,162 INFO spawned: 'log_web_shared' with pid 35
+2026-11-27 17:25:14,450 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:14,894 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:15,452 INFO spawned: 'log_web_shared' with pid 120
+2026-11-27 17:25:15,661 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:16,903 INFO spawned: 'vnc_web' with pid 122
+2026-11-27 17:25:17,246 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:17,773 INFO spawned: 'log_web_shared' with pid 137
+2026-11-27 17:25:18,026 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:20,250 INFO spawned: 'vnc_web' with pid 180
+2026-11-27 17:25:21,037 INFO spawned: 'log_web_shared' with pid 181
+2026-11-27 17:25:21,273 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:21,440 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:21,440 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:25:21,542 INFO gave up: log_web_shared entered FATAL state, too many start retries too quickly
+2026-11-27 17:25:22,443 INFO spawned: 'vnc_web' with pid 192
+2026-11-27 17:25:22,655 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:23,657 INFO spawned: 'vnc_web' with pid 220
+2026-11-27 17:25:24,184 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:26,190 INFO spawned: 'vnc_web' with pid 269
+2026-11-27 17:25:26,503 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:29,508 INFO spawned: 'vnc_web' with pid 271
+2026-11-27 17:25:30,703 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:30,703 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:25:31,710 INFO spawned: 'vnc_web' with pid 283
+2026-11-27 17:25:32,967 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:32,967 INFO exited: vnc_web (exit status 0; expected)
+2026-11-27 17:25:33,973 INFO spawned: 'vnc_web' with pid 284
+2026-11-27 17:25:34,344 WARN exited: vnc_web (exit status 0; not expected)
+2026-11-27 17:25:35,354 INFO spawned: 'vnc_web' with pid 286
+2026-11-27 17:25:36,711 INFO success: vnc_web entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:36,711 INFO exited: vnc_web (exit status 0; expected)
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+android+       1  0.0  0.0   2880  1692 ?        Ss   17:25   0:00 sh -c ${APP_PATH}/mixins/scripts/run.sh
+android+       7  0.0  0.0   4504  1908 ?        S    17:25   0:00 /bin/bash /home/androidusr/docker-android/mixins/scripts/run.sh
+android+       8  0.0  0.2  38684 18428 ?        S    17:25   0:00 /usr/bin/python3 /usr/bin/supervisord --configuration /home/androidusr/docker-android/mixins/configs/process/supervisord-screen.conf
+android+       9  0.0  0.2  37656 18376 ?        S    17:25   0:00 /usr/bin/python3 /usr/bin/supervisord --configuration /home/androidusr/docker-android/mixins/configs/process/supervisord-port.conf
+android+      10  0.0  0.2  37916 18388 ?        S    17:25   0:00 /usr/bin/python3 /usr/bin/supervisord --configuration /home/androidusr/docker-android/mixins/configs/process/supervisord-base.conf
+android+      12  0.0  0.3  45736 24628 ?        S    17:25   0:00 /home/androidusr/ve/bin/python3 /usr/local/bin/docker-android start port_forwarder
+android+      13  0.0  0.3  45732 24504 ?        S    17:25   0:00 /home/androidusr/ve/bin/python3 /usr/local/bin/docker-android start display_screen
+android+      14  0.0  0.3  45732 24536 ?        S    17:25   0:00 /home/androidusr/ve/bin/python3 /usr/local/bin/docker-android start display_wm
+android+      15  0.0  0.3  46668 25900 ?        S    17:25   0:00 /home/androidusr/ve/bin/python3 /usr/local/bin/docker-android start device
+android+      16  0.0  0.3  45740 24560 ?        S    17:25   0:00 /home/androidusr/ve/bin/python3 /usr/local/bin/docker-android start vnc_server
+android+      19  0.0  0.0   2880  1696 ?        S    17:25   0:00 /bin/sh -c /usr/bin/openbox-session 
+android+      20  0.0  0.1 110308 10196 ?        Sl   17:25   0:00 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+android+      22  0.0  0.0   2880  1688 ?        S    17:25   0:00 /bin/sh -c /usr/bin/x11vnc -display :0 -forever -shared -nopw
+android+      23  0.0  0.0   2880  1696 ?        S    17:25   0:00 /bin/sh -c /usr/bin/Xvfb :0 -screen 0 1600x900x24+32
+android+      24  0.0  0.1  48076 10300 ?        S    17:25   0:00 /usr/bin/x11vnc -display :0 -forever -shared -nopw
+android+      25  0.0  0.0   2880  1740 ?        S    17:25   0:00 /bin/sh -c /usr/bin/socat tcp-listen:5554,bind=172.17.0.2,fork tcp:127.0.0.1:5554 & /usr/bin/socat tcp-listen:5555,bind=172.17.0.2,fork tcp:127.0.0.1:5555 
+android+      26  0.0  0.4 189172 34100 ?        S    17:25   0:00 /usr/bin/Xvfb :0 -screen 0 1600x900x24+32
+android+      27  0.0  0.0  11784  2376 ?        S    17:25   0:00 /usr/bin/socat tcp-listen:5554,bind=172.17.0.2,fork tcp:127.0.0.1:5554
+android+      28  0.0  0.0  11784  2688 ?        S    17:25   0:00 /usr/bin/socat tcp-listen:5555,bind=172.17.0.2,fork tcp:127.0.0.1:5555
+android+     136 17.5  0.0      0     0 ?        Z    17:25   3:56 [qemu-system-x86] <defunct>
+android+     139  0.0  0.0 602324  4408 ?        Ssl  17:25   0:00 adb -L tcp:5037 fork-server server --reply-fd 4
+android+     678 50.0  0.0   4504  3640 ?        Ss   17:47   0:00 bash -lc ps aux; ls -la /var/log/supervisor/
+android+     686  0.0  0.0   6756  4096 ?        R    17:47   0:00 ps aux
+total 8
+drwxr-xr-x 2 0 root 4096 Jan  4  2026 .
+drwxr-xr-x 1 0 root 4096 Nov 26 11:55 ..
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ free -h && df -h / && docker exec droidpocket-android bash -lc "id; ls -la /dev/kvm" && docker logs droidpocket-android | grep -iv "vnc_web" | tail -n 40
+               total        used        free      shared  buff/cache   available
+Mem:           7.8Gi       1.8Gi       3.1Gi        72Mi       2.8Gi       5.5Gi
+Swap:             0B          0B          0B
+Filesystem      Size  Used Avail Use% Mounted on
+overlay          32G   18G   12G  61% /
+uid=1300(androidusr) gid=1301(androidusr) groups=1301(androidusr)
+crw-rw---- 1 androidusr androidusr 10, 232 Nov 27 17:25 /dev/kvm
+2026-11-27 17:25:09,501 INFO supervisord started with pid 10
+2026-11-27 17:25:09,501 INFO supervisord started with pid 9
+2026-11-27 17:25:09,502 INFO supervisord started with pid 8
+2026-11-27 17:25:10,504 INFO spawned: 'android_port_forward' with pid 12
+2026-11-27 17:25:10,506 INFO spawned: 'd_screen' with pid 13
+2026-11-27 17:25:10,504 INFO spawned: 'appium' with pid 11
+2026-11-27 17:25:10,509 INFO spawned: 'd_wm' with pid 14
+2026-11-27 17:25:10,513 INFO spawned: 'vnc_server' with pid 16
+2026-11-27 17:25:10,515 INFO spawned: 'device' with pid 15
+2026-11-27 17:25:10,526 INFO spawned: 'log_web_shared' with pid 17
+2026-11-27 17:25:11,508 INFO success: android_port_forward entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: appium entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: d_screen entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: d_wm entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: device entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: vnc_server entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,530 INFO success: log_web_shared entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:11,672 INFO exited: appium (exit status 0; expected)
+2026-11-27 17:25:11,672 INFO exited: log_web_shared (exit status 0; expected)
+2026-11-27 17:25:12,675 INFO spawned: 'log_web_shared' with pid 30
+2026-11-27 17:25:13,997 INFO success: log_web_shared entered RUNNING state, process has stayed up for > than 1 seconds (startsecs)
+2026-11-27 17:25:13,998 INFO exited: log_web_shared (exit status 0; expected)
+2026-11-27 17:25:14,162 INFO spawned: 'log_web_shared' with pid 35
+2026-11-27 17:25:14,450 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:15,452 INFO spawned: 'log_web_shared' with pid 120
+2026-11-27 17:25:15,661 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:17,773 INFO spawned: 'log_web_shared' with pid 137
+2026-11-27 17:25:18,026 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:21,037 INFO spawned: 'log_web_shared' with pid 181
+2026-11-27 17:25:21,273 WARN exited: log_web_shared (exit status 0; not expected)
+2026-11-27 17:25:21,542 INFO gave up: log_web_shared entered FATAL state, too many start retries too quickly
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ docker exec droidpocket-android bash -lc "find /home/androidusr /var/log -name '*.log' -o -name '*device*' 2>/dev/null; tail -n 50 /home/androidusr/docker-android/logs/* /var/log/* 2>/dev/null || true" && dmesg -T | grep -iE "oom|kill|kvm" | tail -n 15
+/home/androidusr/.android/devices.xml
+/home/androidusr/device_status
+/home/androidusr/.cache/openbox/openbox.log
+/home/androidusr/logs/display_screen.stderr.log
+/home/androidusr/logs/display_wm.stdout.log
+/home/androidusr/logs/appium.stdout.log
+/home/androidusr/logs/device.stdout.log
+/home/androidusr/logs/supervisord-base.log
+/home/androidusr/logs/display_screen.stdout.log
+/home/androidusr/logs/supervisord-port.log
+/home/androidusr/logs/vnc_web.stdout.log
+/home/androidusr/logs/supervisord-extend.log
+/home/androidusr/logs/display_wm.stderr.log
+/home/androidusr/logs/android_port_forward.stdout.log
+/home/androidusr/logs/vnc_server.stderr.log
+/home/androidusr/logs/vnc_server.stdout.log
+/home/androidusr/logs/log_shared.stdout.log
+/home/androidusr/logs/vnc_web.stderr.log
+/home/androidusr/logs/log_shared.stderr.log
+/home/androidusr/docker-android/cli/src/device
+/home/androidusr/docker-android/cli/src/tests/device
+/home/androidusr/docker-android/cli/src/tests/device/test_device.py
+/home/androidusr/docker-android/mixins/configs/devices
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s10/device_Port.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s10/device_Land.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s7_edge/device_Port.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s7_edge/device_Land.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s7/device_Port.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s7/device_Land.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s8/device_Port.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s8/device_Land.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s9/device_Port.png
+/home/androidusr/docker-android/mixins/configs/devices/skins/samsung_galaxy_s9/device_Land.png
+/home/androidusr/ve/lib/python3.14/site-packages/pygments/lexers/devicetree.py
+/home/androidusr/ve/lib/python3.14/site-packages/pygments/lexers/__pycache__/devicetree.cpython-314.pyc
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/lib/protocol/routes/appium-device.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/lib/protocol/routes/extensions/device-posture.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/@appium/base-driver/lib/basedriver/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/build/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-android-driver/lib/commands/deviceidle.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-adb/build/lib/tools/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-adb/build/lib/tools/device-settings.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-adb/lib/tools/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-ios-device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/device-control
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/device-info
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/dvt/instruments/device-info.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/dvt/instruments/device-info.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/dvt/instruments/device-info.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/dvt/instruments/device-info.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/core-device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/core-device/core-device-service.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/core-device/core-device-service.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/core-device/core-device-service.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/services/ios/core-device/core-device-service.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/discovered-device-mapper.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/discovered-device-mapper.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/device-info
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/devicectl-enrichment.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/devicectl-enrichment.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/discovered-device-mapper.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/devicectl-enrichment.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/devicectl-enrichment.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/apple-tv/discovered-device-mapper.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/port-forwarding/device-port-forwarder.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/port-forwarding/device-port-forwarder.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/port-forwarding/device-port-forwarder.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/port-forwarding/device-port-forwarder.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/discovery/devicectl-device-records.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/discovery/devicectl-device-records.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/discovery/devicectl-device-records.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/build/src/lib/discovery/devicectl-device-records.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/services/ios/device-control
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/services/ios/device-info
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/services/ios/dvt/instruments/device-info.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/services/ios/core-device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/services/ios/core-device/core-device-service.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/lib/apple-tv/devicectl-enrichment.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/lib/apple-tv/device-info
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/lib/apple-tv/discovered-device-mapper.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/lib/port-forwarding/device-port-forwarder.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-remotexpc/src/lib/discovery/devicectl-device-records.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/remote-debugger-real-device.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/remote-debugger-real-device.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/remote-debugger-real-device.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device-shim.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device-shim.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device-shim.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/rpc/rpc-client-real-device-shim.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/build/lib/remote-debugger-real-device.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/lib/rpc/rpc-client-real-device.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/lib/rpc/rpc-client-real-device-shim.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/lib/appium-ios-device.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-remote-debugger/lib/remote-debugger-real-device.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl/build/lib/devicectl.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl/build/lib/devicectl.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl/build/lib/devicectl.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl/build/lib/devicectl.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/node-devicectl/lib/devicectl.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/get-devices.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/devices.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/get-devices.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/devices.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/devices.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/get-devices.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/devices.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/build/lib/utils/get-devices.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/lib/utils/get-devices.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/node_modules/appium-ios-simulator/lib/utils/devices.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/connected-devices-client.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/connected-devices-client.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-discovery.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/connected-devices-client.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-connections-factory.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-connections-factory.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/real-device-management.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-discovery.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-discovery.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-connections-factory.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/connected-devices-client.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-discovery.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/real-device-management.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/device-connections-factory.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/real-device-management.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/log/ios-device-log.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/log/ios-device-log.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/log/ios-device-log.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/log/ios-device-log.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/device/real-device-management.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/commands/device-info.js.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/commands/device-info.js
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/commands/device-info.d.ts.map
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/build/lib/commands/device-info.d.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/scripts/list-real-devices.mjs
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device/device-connections-factory.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device/real-device-management.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device/connected-devices-client.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device/log/ios-device-log.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/device/device-discovery.ts
+/home/androidusr/.appium/node_modules/appium-flutter-driver/node_modules/appium-xcuitest-driver/lib/commands/device-info.ts
+/home/androidusr/.appium/node_modules/appium-geckodriver/node_modules/appium-adb/build/lib/tools/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-geckodriver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-geckodriver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-geckodriver/node_modules/appium-adb/build/lib/tools/device-settings.js
+/home/androidusr/.appium/node_modules/appium-geckodriver/node_modules/appium-adb/lib/tools/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/lib/protocol/routes/appium-device.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/lib/protocol/routes/extensions/device-posture.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/@appium/base-driver/lib/basedriver/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/build/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-android-driver/lib/commands/deviceidle.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-adb/build/lib/tools/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-adb/build/lib/tools/device-settings.js
+/home/androidusr/.appium/node_modules/appium-espresso-driver/node_modules/appium-adb/lib/tools/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.d.ts.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.d.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/extensions/device-posture.js.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/protocol/routes/appium-device.js
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/build/lib/basedriver/device-settings.js
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/lib/protocol/routes/appium-device.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/lib/protocol/routes/extensions/device-posture.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/@appium/base-driver/lib/basedriver/device-settings.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/build/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.js
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/build/lib/commands/deviceidle.d.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/lib/commands/device
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-android-driver/lib/commands/deviceidle.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-adb/build/lib/tools/device-settings.js.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts.map
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-adb/build/lib/tools/device-settings.d.ts
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-adb/build/lib/tools/device-settings.js
+/home/androidusr/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-adb/lib/tools/device-settings.ts
+/home/androidusr/.npm/_logs/2026-11-19T09_17_52_762Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_26_891Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_34_687Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_26_451Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_47_390Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_47_040Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_35_176Z-debug-0.log
+/home/androidusr/.npm/_logs/2026-11-19T09_17_53_093Z-debug-0.log
+/var/log/apt/history.log
+/var/log/apt/term.log
+/var/log/bootstrap.log
+/var/log/dpkg.log
+/var/log/alternatives.log
+/var/log/fontconfig.log
+==> /var/log/alternatives.log <==
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jdeps jdeps /usr/lib/jvm/java-25-openjdk-amd64/bin/jdeps 2511 --slave /usr/share/man/man1/jdeps.1.gz jdeps.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jdeps.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jdeps updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jdeps
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jfr jfr /usr/lib/jvm/java-25-openjdk-amd64/bin/jfr 2511 --slave /usr/share/man/man1/jfr.1.gz jfr.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jfr.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jfr updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jfr
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jimage jimage /usr/lib/jvm/java-25-openjdk-amd64/bin/jimage 2511
+update-alternatives 2026-11-19 09:17:12: link group jimage updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jimage
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jinfo jinfo /usr/lib/jvm/java-25-openjdk-amd64/bin/jinfo 2511 --slave /usr/share/man/man1/jinfo.1.gz jinfo.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jinfo.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jinfo updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jinfo
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jlink jlink /usr/lib/jvm/java-25-openjdk-amd64/bin/jlink 2511 --slave /usr/share/man/man1/jlink.1.gz jlink.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jlink.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jlink updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jlink
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jmap jmap /usr/lib/jvm/java-25-openjdk-amd64/bin/jmap 2511 --slave /usr/share/man/man1/jmap.1.gz jmap.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jmap.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jmap updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jmap
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jmod jmod /usr/lib/jvm/java-25-openjdk-amd64/bin/jmod 2511 --slave /usr/share/man/man1/jmod.1.gz jmod.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jmod.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jmod updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jmod
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jnativescan jnativescan /usr/lib/jvm/java-25-openjdk-amd64/bin/jnativescan 2511 --slave /usr/share/man/man1/jnativescan.1.gz jnativescan.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jnativescan.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jnativescan updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jnativescan
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jps jps /usr/lib/jvm/java-25-openjdk-amd64/bin/jps 2511 --slave /usr/share/man/man1/jps.1.gz jps.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jps.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jps updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jps
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jrunscript jrunscript /usr/lib/jvm/java-25-openjdk-amd64/bin/jrunscript 2511 --slave /usr/share/man/man1/jrunscript.1.gz jrunscript.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jrunscript.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jrunscript updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jrunscript
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jshell jshell /usr/lib/jvm/java-25-openjdk-amd64/bin/jshell 2511 --slave /usr/share/man/man1/jshell.1.gz jshell.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jshell.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jshell updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jshell
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jstack jstack /usr/lib/jvm/java-25-openjdk-amd64/bin/jstack 2511 --slave /usr/share/man/man1/jstack.1.gz jstack.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jstack.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jstack updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jstack
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jstat jstat /usr/lib/jvm/java-25-openjdk-amd64/bin/jstat 2511 --slave /usr/share/man/man1/jstat.1.gz jstat.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jstat.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jstat updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jstat
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jstatd jstatd /usr/lib/jvm/java-25-openjdk-amd64/bin/jstatd 2511 --slave /usr/share/man/man1/jstatd.1.gz jstatd.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jstatd.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jstatd updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jstatd
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jwebserver jwebserver /usr/lib/jvm/java-25-openjdk-amd64/bin/jwebserver 2511 --slave /usr/share/man/man1/jwebserver.1.gz jwebserver.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jwebserver.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jwebserver updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jwebserver
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/serialver serialver /usr/lib/jvm/java-25-openjdk-amd64/bin/serialver 2511 --slave /usr/share/man/man1/serialver.1.gz serialver.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/serialver.1.gz
+update-alternatives 2026-11-19 09:17:12: link group serialver updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/serialver
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jhsdb jhsdb /usr/lib/jvm/java-25-openjdk-amd64/bin/jhsdb 2511 --slave /usr/share/man/man1/jhsdb.1.gz jhsdb.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jhsdb.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jhsdb updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jhsdb
+update-alternatives 2026-11-19 09:17:12: run with --install /usr/bin/jconsole jconsole /usr/lib/jvm/java-25-openjdk-amd64/bin/jconsole 2511 --slave /usr/share/man/man1/jconsole.1.gz jconsole.1.gz /usr/lib/jvm/java-25-openjdk-amd64/man/man1/jconsole.1.gz
+update-alternatives 2026-11-19 09:17:12: link group jconsole updated to point to /usr/lib/jvm/java-25-openjdk-amd64/bin/jconsole
+update-alternatives 2026-11-26 11:55:54: run with --install /usr/bin/pip pip /usr/bin/pip3 1
+update-alternatives 2026-11-26 11:55:54: link group pip updated to point to /usr/bin/pip3
+update-alternatives 2026-11-26 11:57:51: run with --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/xterm 20 --slave /usr/share/man/man1/x-terminal-emulator.1.gz x-terminal-emulator.1.gz /usr/share/man/man1/xterm.1.gz
+update-alternatives 2026-11-26 11:57:51: link group x-terminal-emulator updated to point to /usr/bin/xterm
+update-alternatives 2026-11-26 11:57:51: run with --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/uxterm 20 --slave /usr/share/man/man1/x-terminal-emulator.1.gz x-terminal-emulator.1.gz /usr/share/man/man1/uxterm.1.gz
+update-alternatives 2026-11-26 11:57:51: run with --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/koi8rxterm 20 --slave /usr/share/man/man1/x-terminal-emulator.1.gz x-terminal-emulator.1.gz /usr/share/man/man1/koi8rxterm.1.gz
+update-alternatives 2026-11-26 11:57:51: run with --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/lxterm 30 --slave /usr/share/man/man1/x-terminal-emulator.1.gz x-terminal-emulator.1.gz /usr/share/man/man1/lxterm.1.gz
+update-alternatives 2026-11-26 11:57:51: link group x-terminal-emulator updated to point to /usr/bin/lxterm
+update-alternatives 2026-11-26 11:58:02: run with --install /usr/bin/sudo sudo /usr/bin/sudo.ws 40 --slave /usr/sbin/visudo visudo /usr/sbin/visudo.ws --slave /usr/bin/sudoedit sudoedit /usr/bin/sudo.ws --slave /usr/share/man/man8/sudo.8.gz sudo.8.gz /usr/share/man/man8/sudo.ws.8.gz --slave /usr/share/man/man8/sudoedit.8.gz sudoedit.8.gz /usr/share/man/man8/sudo.ws.8.gz --slave /usr/share/man/man5/sudoers.5.gz sudoers.5.gz /usr/share/man/man5/sudoers.ws.5.gz --slave /usr/share/man/man8/visudo.8.gz visudo.8.gz /usr/share/man/man8/visudo.ws.8.gz
+update-alternatives 2026-11-26 11:58:02: link group sudo updated to point to /usr/bin/sudo.ws
+update-alternatives 2026-11-26 11:58:02: run with --install /usr/bin/x-window-manager x-window-manager /usr/bin/openbox 90 --slave /usr/share/man/man1/x-window-manager.1.gz x-window-manager.1.gz /usr/share/man/man1/openbox.1.gz
+update-alternatives 2026-11-26 11:58:02: link group x-window-manager updated to point to /usr/bin/openbox
+update-alternatives 2026-11-26 11:58:02: run with --install /usr/bin/x-session-manager x-session-manager /usr/bin/openbox-session 40 --slave /usr/share/man/man1/x-session-manager.1.gz x-session-manager.1.gz /usr/share/man/man1/openbox-session.1.gz
+update-alternatives 2026-11-26 11:58:02: link group x-session-manager updated to point to /usr/bin/openbox-session
+
+==> /var/log/apt <==
+
+==> /var/log/bootstrap.log <==
+Setting up base-passwd (3.6.8) ...
+Setting up tar (1.35+dfsg-4) ...
+update-alternatives: using /usr/sbin/rmt-tar to provide /usr/sbin/rmt (rmt) in auto mode
+Setting up libpam-modules-bin (1.7.0-5ubuntu3) ...
+Setting up rust-coreutils (0.8.0-0ubuntu3) ...
+Setting up dpkg (1.23.7ubuntu1) ...
+Setting up mount (2.41.3-3ubuntu2) ...
+Setting up coreutils-from-uutils (0.0.0~ubuntu25) ...
+Setting up libpam-modules:amd64 (1.7.0-5ubuntu3) ...
+Setting up coreutils (9.5-1ubuntu2+0.0.0~ubuntu25) ...
+Setting up passwd (1:4.17.4-2ubuntu3) ...
+Shadow passwords are now on.
+Setting up libpam-runtime (1.7.0-5ubuntu3) ...
+Setting up login (1:4.16.0-2+really2.41.3-3ubuntu2) ...
+Setting up util-linux (2.41.3-3ubuntu2) ...
+update-alternatives: using /bin/more to provide /usr/bin/pager (pager) in auto mode
+Processing triggers for libc-bin (2.43-2ubuntu2) ...
+(Reading database ... 7374 files and directories currently installed.)
+Preparing to unpack .../archives/apt_3.2.0_amd64.deb ...
+Unpacking apt (3.2.0) ...
+Preparing to unpack .../gpgv_2.4.8-4ubuntu3_amd64.deb ...
+Unpacking gpgv (2.4.8-4ubuntu3) ...
+Preparing to unpack .../libapt-pkg7.0_3.2.0_amd64.deb ...
+Unpacking libapt-pkg7.0:amd64 (3.2.0) ...
+Preparing to unpack .../libgcrypt20_1.12.0-2_amd64.deb ...
+Unpacking libgcrypt20:amd64 (1.12.0-2) ...
+Preparing to unpack .../libgpg-error0_1.58-2_amd64.deb ...
+Unpacking libgpg-error0:amd64 (1.58-2) ...
+Preparing to unpack .../liblz4-1_1.10.0-8_amd64.deb ...
+Unpacking liblz4-1:amd64 (1.10.0-8) ...
+Preparing to unpack .../libseccomp2_2.6.0-2ubuntu5_amd64.deb ...
+Unpacking libseccomp2:amd64 (2.6.0-2ubuntu5) ...
+Preparing to unpack .../libstdc++6_16-20260322-1ubuntu1_amd64.deb ...
+Unpacking libstdc++6:amd64 (16-20260322-1ubuntu1) ...
+Preparing to unpack .../libxxhash0_0.8.3-2build1_amd64.deb ...
+Unpacking libxxhash0:amd64 (0.8.3-2build1) ...
+Preparing to unpack .../ubuntu-keyring_2023.11.28.1build1_all.deb ...
+Unpacking ubuntu-keyring (2023.11.28.1build1) ...
+Processing triggers for libc-bin (2.43-2ubuntu2) ...
+Setting up libgpg-error0:amd64 (1.58-2) ...
+Setting up libgcrypt20:amd64 (1.12.0-2) ...
+Setting up ubuntu-keyring (2023.11.28.1build1) ...
+Setting up libseccomp2:amd64 (2.6.0-2ubuntu5) ...
+Setting up gpgv (2.4.8-4ubuntu3) ...
+Setting up libxxhash0:amd64 (0.8.3-2build1) ...
+Setting up libstdc++6:amd64 (16-20260322-1ubuntu1) ...
+Setting up liblz4-1:amd64 (1.10.0-8) ...
+Setting up libapt-pkg7.0:amd64 (3.2.0) ...
+Setting up apt (3.2.0) ...
+Processing triggers for libc-bin (2.43-2ubuntu2) ...
+
+==> /var/log/dpkg.log <==
+2026-11-26 11:58:02 status unpacked libxfixes-dev:amd64 1:6.0.0-2build2
+2026-11-26 11:58:02 status half-configured libxfixes-dev:amd64 1:6.0.0-2build2
+2026-11-26 11:58:02 status installed libxfixes-dev:amd64 1:6.0.0-2build2
+2026-11-26 11:58:02 configure libavcodec62:amd64 7:8.0.1-3ubuntu2 <none>
+2026-11-26 11:58:02 status unpacked libavcodec62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status half-configured libavcodec62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status installed libavcodec62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 configure openbox:amd64 3.6.1-12ubuntu3 <none>
+2026-11-26 11:58:02 status unpacked openbox:amd64 3.6.1-12ubuntu3
+2026-11-26 11:58:02 status half-configured openbox:amd64 3.6.1-12ubuntu3
+2026-11-26 11:58:02 status triggers-awaited openbox:amd64 3.6.1-12ubuntu3
+2026-11-26 11:58:02 configure libxext-dev:amd64 2:1.3.4-1build3 <none>
+2026-11-26 11:58:02 status unpacked libxext-dev:amd64 2:1.3.4-1build3
+2026-11-26 11:58:02 status half-configured libxext-dev:amd64 2:1.3.4-1build3
+2026-11-26 11:58:02 status installed libxext-dev:amd64 2:1.3.4-1build3
+2026-11-26 11:58:02 configure libsdl2-classic:amd64 2.32.10+dfsg-6 <none>
+2026-11-26 11:58:02 status unpacked libsdl2-classic:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 status half-configured libsdl2-classic:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 status installed libsdl2-classic:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 configure libxcomposite-dev:amd64 1:0.4.6-1build1 <none>
+2026-11-26 11:58:02 status unpacked libxcomposite-dev:amd64 1:0.4.6-1build1
+2026-11-26 11:58:02 status half-configured libxcomposite-dev:amd64 1:0.4.6-1build1
+2026-11-26 11:58:02 status installed libxcomposite-dev:amd64 1:0.4.6-1build1
+2026-11-26 11:58:02 configure libavformat62:amd64 7:8.0.1-3ubuntu2 <none>
+2026-11-26 11:58:02 status unpacked libavformat62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status half-configured libavformat62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status installed libavformat62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 configure libavfilter11:amd64 7:8.0.1-3ubuntu2 <none>
+2026-11-26 11:58:02 status unpacked libavfilter11:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status half-configured libavfilter11:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status installed libavfilter11:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 configure libsdl2-2.0-0:amd64 2.32.10+dfsg-6 <none>
+2026-11-26 11:58:02 status unpacked libsdl2-2.0-0:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 status half-configured libsdl2-2.0-0:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 status installed libsdl2-2.0-0:amd64 2.32.10+dfsg-6
+2026-11-26 11:58:02 configure libavdevice62:amd64 7:8.0.1-3ubuntu2 <none>
+2026-11-26 11:58:02 status unpacked libavdevice62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status half-configured libavdevice62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status installed libavdevice62:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 configure ffmpeg:amd64 7:8.0.1-3ubuntu2 <none>
+2026-11-26 11:58:02 status unpacked ffmpeg:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status half-configured ffmpeg:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 status installed ffmpeg:amd64 7:8.0.1-3ubuntu2
+2026-11-26 11:58:02 trigproc libc-bin:amd64 2.43-2ubuntu2.7 <none>
+2026-11-26 11:58:02 status half-configured libc-bin:amd64 2.43-2ubuntu2.7
+2026-11-26 11:58:02 status installed libc-bin:amd64 2.43-2ubuntu2.7
+2026-11-26 11:58:02 trigproc menu:amd64 2.1.51build1 <none>
+2026-11-26 11:58:02 status half-configured menu:amd64 2.1.51build1
+2026-11-26 11:58:02 status installed openbox:amd64 3.6.1-12ubuntu3
+2026-11-26 11:58:02 status installed menu:amd64 2.1.51build1
+
+==> /var/log/fontconfig.log <==
+        /usr/share/fonts/X11/util
+        /usr/share/fonts/cmap/adobe-cns1
+        /usr/share/fonts/cmap/adobe-gb1
+        /usr/share/fonts/cmap/adobe-japan1
+        /usr/share/fonts/cmap/adobe-japan2
+        /usr/share/fonts/cmap/adobe-korea1
+        /usr/share/fonts/opentype/urw-base35
+        /usr/share/fonts/truetype/dejavu
+        /usr/share/fonts/type1/urw-base35
+        /usr/share/fonts/X11/encodings/large
+/usr/share/fonts: skipping, existing cache is valid: 0 fonts, 6 dirs
+/usr/share/fonts/X11: skipping, existing cache is valid: 0 fonts, 3 dirs
+/usr/share/fonts/X11/Type1: skipping, existing cache is valid: 35 fonts, 0 dirs
+/usr/share/fonts/X11/encodings: skipping, existing cache is valid: 0 fonts, 1 dirs
+/usr/share/fonts/X11/encodings/large: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/X11/util: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cMap: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cmap: skipping, existing cache is valid: 0 fonts, 5 dirs
+/usr/share/fonts/cmap/adobe-cns1: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cmap/adobe-gb1: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cmap/adobe-japan1: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cmap/adobe-japan2: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/cmap/adobe-korea1: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/opentype: skipping, existing cache is valid: 0 fonts, 1 dirs
+/usr/share/fonts/opentype/urw-base35: skipping, existing cache is valid: 35 fonts, 0 dirs
+/usr/share/fonts/truetype: skipping, existing cache is valid: 0 fonts, 1 dirs
+/usr/share/fonts/truetype/dejavu: skipping, existing cache is valid: 8 fonts, 0 dirs
+/usr/share/fonts/type1: skipping, existing cache is valid: 0 fonts, 1 dirs
+/usr/share/fonts/type1/urw-base35: skipping, existing cache is valid: 35 fonts, 0 dirs
+/usr/local/share/fonts: skipping, existing cache is valid: 0 fonts, 0 dirs
+/usr/share/fonts/X11: skipping, looped directory detected
+/usr/share/fonts/cMap: skipping, looped directory detected
+/usr/share/fonts/cmap: skipping, looped directory detected
+/usr/share/fonts/opentype: skipping, looped directory detected
+/usr/share/fonts/truetype: skipping, looped directory detected
+/usr/share/fonts/type1: skipping, looped directory detected
+/usr/share/fonts/X11/Type1: skipping, looped directory detected
+/usr/share/fonts/X11/encodings: skipping, looped directory detected
+/usr/share/fonts/X11/util: skipping, looped directory detected
+/usr/share/fonts/cmap/adobe-cns1: skipping, looped directory detected
+/usr/share/fonts/cmap/adobe-gb1: skipping, looped directory detected
+/usr/share/fonts/cmap/adobe-japan1: skipping, looped directory detected
+/usr/share/fonts/cmap/adobe-japan2: skipping, looped directory detected
+/usr/share/fonts/cmap/adobe-korea1: skipping, looped directory detected
+/usr/share/fonts/opentype/urw-base35: skipping, looped directory detected
+/usr/share/fonts/truetype/dejavu: skipping, looped directory detected
+/usr/share/fonts/type1/urw-base35: skipping, looped directory detected
+/usr/share/fonts/X11/encodings/large: skipping, looped directory detected
+/var/cache/fontconfig: cleaning cache directory
+fc-cache: succeeded
+
+==> /var/log/journal <==
+
+==> /var/log/lastlog <==
+
+==> /var/log/private <==
+
+==> /var/log/supervisor <==
+
+==> /var/log/wtmp <==
+dmesg: read kernel buffer failed: Operation not permitted

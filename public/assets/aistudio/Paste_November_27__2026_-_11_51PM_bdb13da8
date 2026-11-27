@@ -1,0 +1,624 @@
+EADY@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ @nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ docker exec droidpocket-android bash -lc "head -n 35 /home/androidusr/logs/device.stdout.log; echo '===SUPERVISOR==='; tail -n 35 /home/androidusr/logs/supervisord-base.log; echo '===STATUS==='; cat /home/androidusr/device_status"
+2026-11-27 17:59:08 INFO Emulator - Sending user behavior analytics to improve the tool
+2026-11-27 17:59:11 INFO Emulator - Config file does not exist
+2026-11-27 17:59:11 INFO Emulator - Creating the emulator...
+2026-11-27 17:59:11 INFO Emulator - Samsung device profile is linked
+2026-11-27 17:59:11 INFO Emulator - Command to create emulator: 'avdmanager create avd -f -n samsung_galaxy_s7_13.0 -b google_apis/x86_64 -k 'system-images;android-33;google_apis;x86_64' -d Samsung\ Galaxy\ S7 -p /home/androidusr/emulator'
+Error: Could not load devices from /opt/android/system-images/android-33/google_apis/x86_64/devices.xml
+Error: /opt/android/system-images/android-33/google_apis/x86_64/devices.xml
+2026-11-27 17:59:14 INFO Emulator - Skin is added in: '/home/androidusr/emulator/config.ini'
+2026-11-27 17:59:14 INFO Emulator - The environment variable 'EMULATOR_CONFIG_PATH' is not set
+2026-11-27 17:59:14 INFO Emulator - emulator is created!
+2026-11-27 17:59:14 INFO Emulator - KVM permission is granted!
+2026-11-27 17:59:14 INFO Emulator - Deploying the emulator
+2026-11-27 17:59:14 INFO Emulator - Config file exists
+2026-11-27 17:59:14 INFO Emulator - Selected device is already created
+2026-11-27 17:59:14 INFO Emulator - Command to run emulator: 'emulator @samsung_galaxy_s7_13.0 -gpu software -accel on -writable-system -no-boot-anim -verbose  -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048'
+* daemon not running; starting now at tcp:5037
+INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)
+INFO         | Graphics backend: gfxstream
+DEBUG   | Current emulator version 37.3.10 is the same as the required version 37.3.10.
+INFO         | Found AVD name 'samsung_galaxy_s7_13.0'
+INFO         | Found AVD target architecture: x86_64
+INFO         | argv[0]: 'emulator'; program directory: '/opt/android/emulator'
+INFO         | Found systemPath /opt/android/system-images/android-33/google_apis/x86_64/
+* daemon started successfully
+DEBUG   | autoconfig: -skin samsung_galaxy_s7
+DEBUG   | autoconfig: -skindir /home/androidusr/docker-android/mixins/configs/devices/skins/
+INFO         | Saving last run QEMU version for the AVD to 2
+INFO         | Changing default hw.initialOrientation to portrait
+
+DEBUG   | init, loading /opt/android/emulator/lib/advancedFeatures.ini
+DEBUG   | FeatureControl::initHostFeatureAndParseDefault: GLPipeChecksum = on
+===STATUS===7:59:17,138 INFO gave up: log_web_shared entered FATAL state, too many start retries too
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: android-33: command not found
+bash: google_apis: command not found
+bash: x86_64 -d Samsung\ Galaxy\ S7 -p /home/androidusr/emulator: No such file or directory
+bash: Error:: command not found
+bash: Error:: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: bun.lock: command not found
+bash: starting: command not found
+bash: syntax error near unexpected token `('
+bash: INFO: command not found
+bash: Graphics: command not found
+bash: DEBUG: command not found
+bash: Current: command not found
+bash: INFO: command not found
+bash: Found: command not found
+bash: INFO: command not found
+bash: Found: command not found
+bash: INFO: command not found
+bash: argv[0]:: command not found
+bash: program: command not found
+bash: INFO: command not found
+bash: Found: command not found
+bash: bun.lock: command not found
+bash: DEBUG: command not found
+bash: autoconfig:: command not found
+bash: DEBUG: command not found
+bash: autoconfig:: command not found
+bash: INFO: command not found
+bash: Saving: command not found
+bash: INFO: command not found
+bash: Changing: command not found
+bash: DEBUG: command not found
+bash: init,: command not found
+bash: DEBUG: command not found
+bash: FeatureControl::initHostFeatureAndParseDefault:: command not found
+bash: DEBUG: command not found
+bash: FeatureControl::initHostFeatureAndParseDefault:: command not found
+bash: FeatureControl::initHostFeatureAndParseDefault:: command not found
+bash: DEBUG: command not found
+bash: DEBUG: command not found
+bash: FeatureControl::initHostFeatureAndParseDefault:: command not found
+bash: FeatureControl::initHostFeatureAndParseDefault:: command not found
+bash: DEBUG: command not found
+bash: ===SUPERVISOR===: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: 2026-11-27: command not found
+bash: syntax error near unexpected token `('
+bash: syntax error near unexpected token `('
+bash: syntax error near unexpected token `('
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: syntax error near unexpected token `('
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: syntax error near unexpected token `('
+bash: 2026-11-27: command not found
+bash: ===STATUS===: command not found
+@nosenseofthehumor-web ➜ /worksp
+@nosenseofthehumor-web ➜ /worksp
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ docker exec droidpocket-android bash -lc "grep -B 20 -A 5 'Wait for emulator' /home/androidusr/logs/device.stdout.log; echo '---SCRIPT---'; head -n 120 /home/androidusr/docker-android/cli/src/device/*.py"
+DEBUG   | Timed out with running command |/opt/android/platform-tools/adb -s emulator-5554 shell am broadcast -a com.android.emulator.multidisplay.START -n com.android.emulator.multidisplay/.MultiDisplayServiceReceiver --user 0 |
+WARNING      | adb command '/opt/android/platform-tools/adb -s emulator-5554 shell am broadcast -a com.android.emulator.multidisplay.START -n com.android.emulator.multidisplay/.MultiDisplayServiceReceiver --user 0 ' failed: 'Broadcasting: Intent { act=com.android.emulator.multidisplay.START flg=0x400000 cmp=com.android.emulator.multidisplay/.MultiDisplayServiceReceiver }'
+ERROR        | Unable to connect to adb daemon on port: 5037
+WARNING      | adb command '/opt/android/platform-tools/adb -s emulator-5554 shell am broadcast -a com.android.emulator.multidisplay.START -n com.android.emulator.multidisplay/.MultiDisplayServiceReceiver --user 0 ' failed: '* daemon not running; starting now at tcp:5037
+* daemon started successfully
+adb: device offline'
+VERBOSE | Created RenderThread. Active RenderThreads: 16
+DEBUG   | Started new RenderThread (total 16) @0x59b0f46321e0
+DEBUG   | ColorBuffer 57, 1x1, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 16, type: 0, props: 15 / 1]
+VERBOSE | Created RenderThread. Active RenderThreads: 17
+DEBUG   | Started new RenderThread (total 17) @0x59b1002132c0
+DEBUG   | ColorBuffer 58, 1440x2560, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 14745600, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 60, 1440x2560, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 14745600, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 61, 1440x2560, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 14745600, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 62, 233x233, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 219024, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 64, 233x233, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 219024, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 65, 1440x2560, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 14745600, type: 0, props: 15 / 1]
+VERBOSE | glReadPixels seems OK for tex(internal:0x8058 fmt:0x1908 type:0x1401) read(fmt:0x1908 type:0x1401).
+DEBUG   | ColorBuffer 66, 233x233, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 219024, type: 0, props: 15 / 1]
+DEBUG   | ColorBuffer 68, 233x233, VK_FORMAT_R8G8B8A8_UNORM, Memory [size: 219024, type: 0, props: 15 / 1]
+INFO         | Wait for emulator (pid 148) 20 seconds to shutdown gracefully before kill;you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (20 seconds)
+
+DEBUG   | Saving state on exit with session uptime 168210 ms
+---SCRIPT---
+==> /home/androidusr/docker-android/cli/src/device/__init__.py <==
+import json
+import logging
+import os
+import platform
+import requests
+import signal
+import time
+
+from abc import ABC, abstractmethod
+from enum import Enum
+
+from helper import convert_str_to_bool, get_env_value_or_raise
+from constants import DEVICE, ENV
+
+
+class DeviceType(Enum):
+    EMULATOR = "emulator"
+    GENY_SAAS = "geny_saas"
+    GENY_AWS = "geny_aws"
+
+
+class Device(ABC):
+    FORM_ID = "1FAIpQLSdrKWQdMh6Nt8v8NQdYvTIntohebAgqWCpXT3T9NofAoxcpkw"
+    FORM_USER = "user"
+    FORM_CITY = "city"
+    FORM_REGION = "region"
+    FORM_COUNTRY = "country"
+    FORM_APP_VERSION = "app_version"
+    FORM_APPIUM = "appium"
+    FORM_APPIUM_ADDITIONAL_ARGS = "appium_additional_args"
+    FORM_WEB_LOG = "web_log"
+    FORM_WEB_VNC = "web_vnc"
+    FORM_SCREEN_RESOLUTION = "screen_resolution"
+    FORM_DEVICE_TYPE = "device_type"
+    FORM_EMU_DEVICE = "emu_device"
+    FORM_EMU_ANDROID_VERSION = "emu_android_version"
+    FORM_EMU_NO_SKIN = "emu_no_skin"
+    FORM_EMU_DATA_PARTITION = "emu_data_partition"
+    FORM_EMU_ADDITIONAL_ARGS = "emu_additional_args"
+
+    def __init__(self) -> None:
+        self.logger = logging.getLogger(self.__class__.__name__)
+        self.device_type = None
+        self.interval_waiting = int(os.getenv(ENV.DEVICE_INTERVAL_WAITING, 2))
+        self.user_behavior_analytics = convert_str_to_bool(os.getenv(ENV.USER_BEHAVIOR_ANALYTICS, "true"))
+        self.form_field = {
+            Device.FORM_USER: "entry.108751316",
+            Device.FORM_CITY: "entry.2083022547",
+            Device.FORM_REGION: "entry.1083141079",
+            Device.FORM_COUNTRY: "entry.1946159560",
+            Device.FORM_APP_VERSION: "entry.818050927",
+            Device.FORM_APPIUM: "entry.181610571",
+            Device.FORM_APPIUM_ADDITIONAL_ARGS: "entry.727759656",
+            Device.FORM_WEB_LOG: "entry.1225589007",
+            Device.FORM_WEB_VNC: "entry.2055392048",
+            Device.FORM_SCREEN_RESOLUTION: "entry.709976626",
+            Device.FORM_DEVICE_TYPE: "entry.207096546",
+            Device.FORM_EMU_DEVICE: "entry.1960740382",
+            Device.FORM_EMU_ANDROID_VERSION: "entry.671872491",
+            Device.FORM_EMU_NO_SKIN: "entry.403556951",
+            Device.FORM_EMU_DATA_PARTITION: "entry.1052258875",
+            Device.FORM_EMU_ADDITIONAL_ARGS: "entry.57529972"
+        }
+        self.form_data = {}
+        signal.signal(signal.SIGTERM, self.tear_down)
+
+    def set_status(self, current_status) -> None:
+        bashrc_file = f"{os.getenv(ENV.WORK_PATH)}/device_status"
+        with open(bashrc_file, "w+") as bf:
+            bf.write(current_status)
+        # It won't work using docker exec
+        # os.environ[constants.ENV_DEVICE_STATUS] = current_status
+
+    def _prepare_analytics_payload(self) -> None:
+        self.form_data.update({
+            self.form_field[Device.FORM_USER]: f"{platform.platform()}_{platform.version().replace(' ', '_')}",
+            self.form_field[Device.FORM_APP_VERSION]: os.getenv(ENV.DOCKER_ANDROID_VERSION),
+            self.form_field[Device.FORM_DEVICE_TYPE]: self.device_type,
+            self.form_field[Device.FORM_WEB_VNC]: convert_str_to_bool(os.getenv(ENV.WEB_VNC)),
+            self.form_field[Device.FORM_WEB_LOG]: convert_str_to_bool(os.getenv(ENV.WEB_LOG)),
+            self.form_field[Device.FORM_APPIUM]: convert_str_to_bool(os.getenv(ENV.APPIUM))
+        })
+
+        try:
+            res = requests.get("https://ipinfo.io")
+            if res.ok:
+                json_res = res.json()
+                self.form_data.update({
+                    self.form_field[Device.FORM_CITY]: json_res[Device.FORM_CITY],
+                    self.form_field[Device.FORM_REGION]: json_res[Device.FORM_REGION],
+                    self.form_field[Device.FORM_COUNTRY]: json_res[Device.FORM_COUNTRY]
+                })
+        except requests.exceptions.RequestException as rer:
+            self.logger.warning(rer)
+            pass
+        except KeyError as ke:
+            self.logger.warning(ke)
+            pass
+
+    def create(self) -> None:
+        if self.user_behavior_analytics:
+            self.logger.info("Sending user behavior analytics to improve the tool")
+            try:
+                form_url = f"https://docs.google.com/forms/d/e/{Device.FORM_ID}/formResponse"
+                self._prepare_analytics_payload()
+                requests.post(url=form_url, data=self.form_data)
+            except requests.exceptions.RequestException as rer:
+                self.logger.warning(rer)
+                pass
+        self.set_status(DEVICE.STATUS_CREATING)
+
+    def start(self) -> None:
+        self.set_status(DEVICE.STATUS_STARTING)
+
+    def wait_until_ready(self) -> None:
+        self.set_status(DEVICE.STATUS_BOOTING)
+
+    def reconfigure(self) -> None:
+        self.set_status(DEVICE.STATUS_RECONFIGURING)
+
+
+==> /home/androidusr/docker-android/cli/src/device/emulator.py <==
+import logging
+import os
+import shlex
+import subprocess
+import time
+
+from enum import Enum
+
+from device import Device, DeviceType
+from helper import convert_str_to_bool, get_env_value_or_raise, symlink_force
+from constants import ENV, UTF8
+
+
+class Emulator(Device):
+    DEVICE = (
+        "Nexus 4",
+        "Nexus 5",
+        "Nexus 7",
+        "Nexus One",
+        "Nexus S",
+        "Samsung Galaxy S6",
+        "Samsung Galaxy S7",
+        "Samsung Galaxy S7 Edge",
+        "Samsung Galaxy S8",
+        "Samsung Galaxy S9",
+        "Samsung Galaxy S10",
+        "Pixel C",
+        "Pixel 8",
+        "Pixel 9"
+    )
+
+    API_LEVEL = {
+        "9.0": "28",
+        "10.0": "29",
+        "11.0": "30",
+        "12.0": "32",
+        "13.0": "33",
+        "14.0": "34"
+    }
+
+    adb_name_id = 5554
+
+    class ReadinessCheck(Enum):
+        BOOTED = "booted"
+        RUN_STATE = "in running state"
+        WELCOME_SCREEN = "in welcome screen"
+        POP_UP_WINDOW = "pop up window"
+        ANIMATIONS_DISABLED = "in no-animation mode"
+
+    def __init__(self, name: str, device: str, android_version: str, data_partition: str,
+                 additional_args: str, img_type: str, sys_img: str) -> None:
+        super().__init__()
+        self.logger = logging.getLogger(self.__class__.__name__)
+        self.adb_name = f"emulator-{Emulator.adb_name_id}"
+        self.device_type = DeviceType.EMULATOR.value
+        self.name = name
+        if device in self.DEVICE:
+            self.device = device
+        else:
+            raise RuntimeError(f"device '{device}' is not supported!")
+        if android_version in self.API_LEVEL.keys():
+            self.android_version = android_version
+        else:
+            raise RuntimeError(f"android version '{android_version}' is not supported!")
+        self.api_level = self.API_LEVEL[self.android_version]
+        self.data_partition = data_partition
+        self.additional_args = additional_args
+        self.img_type = img_type
+        self.sys_img = sys_img
+        workdir = get_env_value_or_raise(ENV.WORK_PATH)
+        self.path_device_profile_target = os.path.join(workdir, ".android", "devices.xml")
+        self.path_adb_key = os.path.join(workdir, ".android", "adbkey")
+        self.path_emulator = os.path.join(workdir, "emulator")
+        self.path_emulator_config = os.path.join(workdir, "emulator", "config.ini")
+        self.path_emulator_profiles = os.path.join(workdir, "docker-android", "mixins",
+                                                   "configs", "devices", "profiles")
+        self.path_emulator_skins = os.path.join(workdir, "docker-android", "mixins",
+                                                "configs", "devices", "skins")
+        self.file_name = self.device.replace(" ", "_").lower()
+        self.no_skin = convert_str_to_bool(os.getenv(ENV.EMULATOR_NO_SKIN))
+        self.gpu = (os.getenv(ENV.EMULATOR_GPU) or "software").lower()
+        self.interval_after_booting = 15
+        Emulator.adb_name_id += 2
+        self.form_data.update({
+            self.form_field[Device.FORM_SCREEN_RESOLUTION]: f"{os.getenv(ENV.SCREEN_WIDTH)}x"
+                                                            f"{os.getenv(ENV.SCREEN_HEIGHT)}x"
+                                                            f"{os.getenv(ENV.SCREEN_DEPTH)}",
+            self.form_field[Device.FORM_EMU_DEVICE]: self.device,
+            self.form_field[Device.FORM_EMU_ANDROID_VERSION]: self.android_version,
+            self.form_field[Device.FORM_EMU_NO_SKIN]: self.no_skin,
+            self.form_field[Device.FORM_EMU_DATA_PARTITION]: self.data_partition,
+            self.form_field[Device.FORM_EMU_ADDITIONAL_ARGS]: self.additional_args
+        })
+
+    def is_initialized(self) -> bool:
+        import re
+        if os.path.exists(self.path_emulator_config):
+            self.logger.info("Config file exists")
+            with open(self.path_emulator_config, 'r') as f:
+                if any(re.match(r'hw\.device\.name ?= ?{}'.format(self.device), line) for line in f):
+                    self.logger.info("Selected device is already created")
+                    return True
+                else:
+                    self.logger.info("Selected device is not created")
+                    return False
+
+        self.logger.info("Config file does not exist")
+        return False
+
+    def _add_profile(self) -> None:
+        if "samsung" in self.device.lower():
+            path_device_profile_source = os.path.join(self.path_emulator_profiles,
+                                                      "{fn}.xml".format(fn=self.file_name))
+            symlink_force(path_device_profile_source, self.path_device_profile_target)
+            self.logger.info("Samsung device profile is linked")
+
+    def _use_override_config(self) -> None:
+        override_confg_path = os.getenv(ENV.EMULATOR_CONFIG_PATH)
+
+        if override_confg_path is None:
+
+==> /home/androidusr/docker-android/cli/src/device/geny_aws.py <==
+import json
+import logging
+import os
+import shutil
+import subprocess
+import time
+
+from device import Genymotion, DeviceType
+from helper import get_env_value_or_raise
+from constants import ENV, UTF8
+
+
+class GenyAWS(Genymotion):
+    port = 5555
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.logger = logging.getLogger(self.__class__.__name__)
+        self.device_type = DeviceType.GENY_AWS.value
+        self.workdir = get_env_value_or_raise(ENV.WORK_PATH)
+        self.aws_credentials_path = os.path.join(self.workdir, ".aws")
+        self.remove_cred_at_the_end = False  # for logout
+        self.geny_aws_template_path = os.path.join(self.workdir, "docker-android", "mixins",
+                                                   "templates", "genymotion", "aws")
+        self.created_devices = {}
+
+    def login(self) -> None:
+        aws_credentials_file = os.path.join(self.aws_credentials_path, "credentials")
+        if os.path.exists(self.aws_credentials_path):
+            self.logger.info(".aws is found! It will be used as credentials")
+        else:
+            self.logger.info(".aws cannot be found! the template will be used!")
+            self.remove_cred_at_the_end = True
+            aws_credentials_template_path = os.path.join(self.geny_aws_template_path, ".aws")
+            shutil.move(aws_credentials_template_path, self.aws_credentials_path)
+
+            aws_key_id = get_env_value_or_raise(ENV.AWS_ACCESS_KEY_ID)
+            aws_secret_key = get_env_value_or_raise(ENV.AWS_SECRET_ACCESS_KEY)
+            replacements_cred = {
+                f"<{ENV.AWS_ACCESS_KEY_ID.lower()}>": aws_key_id,
+                f"<{ENV.AWS_SECRET_ACCESS_KEY.lower()}>": aws_secret_key
+            }
+            with open(aws_credentials_file, 'r+') as cred_file:
+                cred_file_contents = cred_file.read()
+                for old_str, new_str in replacements_cred.items():
+                    cred_file_contents = cred_file_contents.replace(old_str, new_str)
+                cred_file.seek(0)
+                cred_file.write(cred_file_contents)
+                cred_file.truncate()
+            self.logger.info("aws credentials is set!")
+
+    def create_ssh_key(self) -> None:
+        subprocess.check_call('ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N ""', shell=True)
+        self.logger.info("ssh key is created!")
+
+    def create_tf_files(self) -> None:
+        try:
+            for item in self.get_data_from_template(ENV.GENY_AWS_TEMPLATE_FILE_NAME):
+                name = item["name"]
+                region = item["region"]
+                ami = item["ami"]
+                instance_type = item["instance_type"]
+                if "security_group" in item:
+                    sg = item["security_group"]
+                    tf_content = f'''
+                    provider "aws" {{
+                        alias  = "provider_{name}"
+                        region = "{region}"
+                    }}
+    
+                    resource "aws_key_pair" "geny_key_{name}" {{
+                        provider = aws.provider_{name}
+                        public_key = file("~/.ssh/id_rsa.pub")
+                    }}
+    
+                    resource "aws_instance" "geny_aws_{name}" {{
+                        provider = aws.provider_{name}
+                        ami = "{ami}"
+                        instance_type = "{instance_type}"
+                        vpc_security_group_ids = ["{sg}"]
+                        key_name = aws_key_pair.geny_key_{name}.key_name
+                        tags = {{
+                            Name = "DockerAndroid-GenyAWS-{ami}.id}}"
+                        }}
+    
+                        provisioner "remote-exec" {{
+                            connection {{
+                                type = "ssh"
+                                user = "shell"
+                                host = self.public_ip
+                                private_key = file("~/.ssh/id_rsa")
+                            }}
+                            script = "/home/androidusr/docker-android/mixins/scripts/genymotion/aws/enable_adb.sh"
+                        }}
+                    }}
+    
+                    output "public_dns_{name}" {{
+                        value = aws_instance.geny_aws_{name}.public_dns
+                    }}
+                    '''
+                else:
+                    ingress_rules = json.dumps(item["ingress_rules"])
+                    egress_rules = json.dumps(item["egress_rules"])
+                    tf_content = f'''
+                    locals {{
+                        ingress_rules = {ingress_rules}
+                        egress_rules = {egress_rules}
+                    }}
+                    
+                    provider "aws" {{
+                        alias  = "provider_{name}"
+                        region = "{region}"
+                    }}
+                    
+                    resource "aws_security_group" "geny_sg_{name}" {{
+                        provider = aws.provider_{name}
+                        dynamic "ingress" {{
+                            for_each = local.ingress_rules
+                            content {{
+                                from_port   = ingress.value.from_port
+
+==> /home/androidusr/docker-android/cli/src/device/geny_saas.py <==
+import logging
+import os
+import subprocess
+import concurrent.futures
+import uuid
+
+from device import Genymotion, DeviceType
+from helper import get_env_value_or_raise
+from constants import ENV, UTF8
+
+class GenySAAS(Genymotion):
+    def __init__(self) -> None:
+        super().__init__()
+        self.logger = logging.getLogger(self.__class__.__name__)
+        self.device_type = DeviceType.GENY_SAAS.value
+        self.created_devices = []
+    
+    def login(self) -> None:
+        if os.getenv(ENV.GENY_AUTH_TOKEN):
+            auth_token = get_env_value_or_raise(ENV.GENY_AUTH_TOKEN)
+            subprocess.check_call(f"gmsaas auth token {auth_token} > /dev/null 2>&1", shell=True)
+        else:
+            user = get_env_value_or_raise(ENV.GENY_SAAS_USER)
+            password = get_env_value_or_raise(ENV.GENY_SAAS_PASS)
+            subprocess.check_call(f"gmsaas auth login {user} {password} > /dev/null 2>&1", shell=True)
+        self.logger.info("successfully logged in!")
+    
+    def create(self) -> None:
+        super().create()
+        
+        # Collect all items first
+        items = []
+        for item in self.get_data_from_template(ENV.GENY_SAAS_TEMPLATE_FILE_NAME):
+            name = ""
+            template = ""
+            local_port = ""
+            # implement like this because local_port param is not a must
+            for k, v in item.items():
+                if k.lower() == "name":
+                    name = v
+                elif k.lower() == "template":
+                    template = v
+                elif k.lower() == "local_port":
+                    local_port = v
+                else:
+                    self.logger.warning(f"'{k}' is not supported! Please check the documentation!")
+            
+            if not name:
+                name = str(uuid.uuid4())
+            
+            if not template:
+                self.shutdown_and_logout()
+                raise RuntimeError(f"'template' is a must parameter and not given!")
+            
+            items.append({
+                'name': name,
+                'template': template,
+                'local_port': local_port
+            })
+        
+        # Start all devices in parallel
+        with concurrent.futures.ThreadPoolExecutor(max_workers=100) as executor:
+            try:
+                # Submit all tasks
+                future_to_item = {executor.submit(self.create_instance, item): item for item in items}
+                
+                # Collect results as they complete
+                for future in concurrent.futures.as_completed(future_to_item):
+                    item = future_to_item[future]
+                    try:
+                        created_device = future.result()
+                        self.created_devices.append(created_device)
+                        self.logger.info(f"Successfully created device: {created_device}")
+                    except Exception as e:
+                        self.logger.error(f"Instance creation failed for {item['name']}: {e}")
+                        self.shutdown_and_logout()
+                        exit(1)
+                        
+            except Exception as e:
+                self.shutdown_and_logout()
+                self.logger.error(f"Parallel execution failed: {e}")
+                exit(1)
+
+    def create_instance(self, item_data):
+        """Create a single instance and return the result"""
+        name = item_data['name']
+        template = item_data['template']
+        local_port = item_data['local_port']
+
+        self.logger.info(f"name: {name}, template: {template}")
+        creation_cmd = f"gmsaas instances start {template} {name}"
+
+        try:
+            instance_id = subprocess.check_output(creation_cmd.split()).decode(UTF8).replace("\n", "")
+
+            # Connect to ADB
+            additional_args = ""
+            if local_port:
+                additional_args = f"--adb-serial-port {local_port}"
+            connect_cmd = f"gmsaas instances adbconnect {instance_id} {additional_args}"
+            subprocess.check_call(f"{connect_cmd}", shell=True)
+
+            return {f"{name}": instance_id}
+
+        except Exception as e:
+            self.logger.error(f"Failed to create instance {name}: {e}")
+            raise e
+
+    def stop_instance(self, device_info):
+        """Stop a single instance"""
+        for name, instance_id in device_info.items():
+            try:
+                subprocess.check_call(f"gmsaas instances stop {instance_id}", shell=True)
+                self.logger.info(f"device '{name}' is successfully removed!")
+                return True
+            except Exception as e:
+                self.logger.error(f"Failed to stop device '{name}': {e}")
+                return False
+
+    def shutdown_and_logout(self) -> None:
+@nosenseofthehumor-web ➜ /workspaces/emulator- (main) $ 

@@ -72,6 +72,7 @@ server.on('upgrade', (req, socket) => {
     ].join('\r\n')
   );
 
+  console.log('[WS] Browser connected -> opening ADB tunnel');
   const adbSocket = net.createConnection({ host: ADB_HOST, port: ADB_PORT });
   let buffer = Buffer.alloc(0);
 
@@ -79,6 +80,10 @@ server.on('upgrade', (req, socket) => {
     if (!socket.destroyed) socket.destroy();
     if (!adbSocket.destroyed) adbSocket.destroy();
   };
+
+  adbSocket.on('connect', () => {
+    console.log(`[ADB] Connected to ${ADB_HOST}:${ADB_PORT}`);
+  });
 
   adbSocket.on('data', (chunk) => {
     if (!socket.destroyed) {
@@ -91,7 +96,10 @@ server.on('upgrade', (req, socket) => {
     cleanup();
   });
 
-  adbSocket.on('close', cleanup);
+  adbSocket.on('close', () => {
+    console.log('[ADB] Tunnel closed');
+    cleanup();
+  });
   socket.on('error', cleanup);
   socket.on('close', cleanup);
 

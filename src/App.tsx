@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
-import { Moon, PackagePlus, Sun, Usb } from 'lucide-react';
+import { Moon, PackagePlus, Sun, Usb, X } from 'lucide-react';
 import { AndroidDeviceFrame } from './components/android/AndroidDeviceFrame';
 import { WebAdbScreenPanel } from './components/webadb/WebAdbScreenPanel';
 import { WebAdbWorkbench } from './components/webadb/WebAdbWorkbench';
@@ -35,6 +35,7 @@ import {
   type ConnectedDeviceInfo,
   connectRemoteWsAdb,
   connectWebAdbDevice,
+  DEFAULT_CLOUD_ADB_URL,
   installApkOnDevice,
   launchPackageOnDevice,
   pushFileToDevice,
@@ -77,13 +78,15 @@ export default function App() {
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('transfers');
   const [studioDark, setStudioDark] = useState(false);
 
-  // Real WebUSB ADB Connection State
+  // Real WebUSB / Cloud ADB Connection State
   const [adb, setAdb] = useState<Adb | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<ConnectedDeviceInfo | null>(null);
   const [adbConnecting, setAdbConnecting] = useState(false);
   const [adbStep, setAdbStep] = useState('');
   const [adbError, setAdbError] = useState<string | null>(null);
   const [adbRefreshTick, setAdbRefreshTick] = useState(0);
+  const [wholeScreen, setWholeScreen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Offline Sandbox State
   const [profileId, setProfileId] = useState<DeviceProfileId>('pixel-go');
@@ -100,6 +103,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
+  const autoConnectRanRef = useRef(false);
 
   const currentProfile = useMemo(
     () => DEVICE_PROFILES.find((p) => p.id === profileId) || DEVICE_PROFILES[0],
@@ -151,6 +155,12 @@ export default function App() {
     []
   );
 
+  useEffect(() => {
+    if (!notice || notice.kind === 'error') return;
+    const t = setTimeout(() => setNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const handleConnectUsb = useCallback(async () => {
     setAdbConnecting(true);
     setAdbError(null);
@@ -169,6 +179,7 @@ export default function App() {
       void result.adb.disconnected.then(() => {
         setAdb(null);
         setDeviceInfo(null);
+        setWholeScreen(false);
         showNotice('USB Disconnected', 'Android device was unplugged.', 'info');
       });
     } catch (err) {
@@ -183,29 +194,35 @@ export default function App() {
 
   const handleConnectWs = useCallback(
     async (wsUrl: string) => {
+      const trimmed = wsUrl.trim();
+      try {
+        localStorage.setItem('droidpocket_ws_url', trimmed);
+      } catch {
+        // Ignore
+      }
       setAdbConnecting(true);
       setAdbError(null);
-      setAdbStep('Connecting to Cloud Android bridge...');
+      setAdbStep('Connecting...');
       try {
-        const result = await connectRemoteWsAdb(wsUrl, (step) => setAdbStep(step));
+        const result = await connectRemoteWsAdb(trimmed, (step) => setAdbStep(step));
         setAdb(result.adb);
         setDeviceInfo(result.info);
         setRuntimeMode('webadb');
         setNavSection('emulator');
         showNotice(
           `Connected ${result.info.model}`,
-          `Cloud ADB · Android ${result.info.androidVersion}`,
+          `Android ${result.info.androidVersion}`,
           'success'
         );
         void result.adb.disconnected.then(() => {
           setAdb(null);
           setDeviceInfo(null);
-          showNotice('Cloud Disconnected', 'Remote ADB session closed.', 'info');
+          setWholeScreen(false);
+          showNotice('Disconnected', 'Cloud ADB session closed.', 'info');
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to connect to WebSocket bridge.';
         setAdbError(msg);
-        showNotice('Cloud Connection Failed', msg, 'error');
       } finally {
         setAdbConnecting(false);
         setAdbStep('');
@@ -213,6 +230,22 @@ export default function App() {
     },
     [showNotice]
   );
+
+  useEffect(() => {
+    if (autoConnectRanRef.current) return;
+    autoConnectRanRef.current = true;
+    if (runtimeMode !== 'webadb' || navSection !== 'emulator') return;
+    let saved = DEFAULT_CLOUD_ADB_URL;
+    try {
+      const s = localStorage.getItem('droidpocket_ws_url');
+      if (s && s.trim()) saved = s.trim();
+    } catch {
+      // Ignore
+    }
+    if (saved) {
+      void handleConnectWs(saved);
+    }
+  }, [handleConnectWs, navSection, runtimeMode]);
 
   const handleDisconnectUsb = useCallback(async () => {
     if (adb) {
@@ -224,6 +257,8 @@ export default function App() {
     }
     setAdb(null);
     setDeviceInfo(null);
+    setWholeScreen(false);
+    setDrawerOpen(false);
     showNotice('Disconnected', 'Closed ADB session.', 'info');
   }, [adb, showNotice]);
 
@@ -594,91 +629,50 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
-        {/* Workspace Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 mb-6 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h1 className="text-xl font-display font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              {navSection === 'emulator' &&
-                (runtimeMode === 'webadb'
-                  ? 'Cloud & USB Android Controller'
-                  : 'Local WebView Sandbox')}
-              {navSection === 'files' && 'Drag-and-Drop PC File Bridge'}
-              {navSection === 'library' && 'Android App Library'}
-              {navSection === 'deploy' && 'Free Cloud Android & Vercel Guide'}
-            </h1>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {runtimeMode === 'webadb' ? (
-                <>
-                  <span>
-                    {adb && deviceInfo
-                      ? `${deviceInfo.model} · Android ${deviceInfo.androidVersion}`
-                      : 'Cloud / USB Android (Real APKs)'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">
-                    {adb
-                      ? deviceInfo?.transportKind === 'cloud'
-                        ? 'Cloud WS Connected'
-                        : 'WebUSB Connected'
-                      : 'Waiting for Cloud or USB'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span>{currentProfile.name}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">
-                    {activeRamMb} / {memorySettings.ramLimitMb} MB RAM
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">{formatBytes(storageBytes)} /sdcard</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Mode Switcher: Real WebUSB Android vs Local Sandbox */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setRuntimeMode('webadb')}
-                className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                  runtimeMode === 'webadb'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Cloud / USB (Real APKs)
-              </button>
-              <button
-                type="button"
-                onClick={() => setRuntimeMode('sandbox')}
-                className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                  runtimeMode === 'sandbox'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Local Web Sandbox
-              </button>
-            </div>
-
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4">
+        {/* Compact Mode & Theme Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <button
               type="button"
-              onClick={() => setStudioDark((d) => !d)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setRuntimeMode('webadb')}
+              className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                runtimeMode === 'webadb'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
             >
-              {studioDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {studioDark ? 'Light Studio' : 'Dark Studio'}
+              Cloud / USB
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWholeScreen(false);
+                setRuntimeMode('sandbox');
+              }}
+              className={`px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                runtimeMode === 'sandbox'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Local Sandbox
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setStudioDark((d) => !d)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            {studioDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {studioDark ? 'Light' : 'Dark'}
+          </button>
         </div>
 
         {notice && (
           <div
-            className={`mb-6 px-4 py-2.5 rounded-xl border flex items-center justify-between gap-4 text-xs ${
+            className={`mb-4 px-4 py-2 rounded-xl border flex items-center justify-between gap-4 text-xs ${
               notice.kind === 'error'
                 ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
@@ -723,25 +717,31 @@ export default function App() {
             onRequestApkUpload={() => apkInputRef.current?.click()}
           />
         ) : runtimeMode === 'webadb' ? (
-          /* Real WebUSB ADB Android Controller */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <div className="lg:col-span-6 flex justify-center">
+          /* Real Cloud / USB Android Controller */
+          <div className={adb ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start' : 'flex justify-center'}>
+            <div className={adb ? 'lg:col-span-6 flex justify-center' : 'w-full max-w-md flex justify-center'}>
               <WebAdbScreenPanel
                 adb={adb}
                 deviceInfo={deviceInfo}
                 connecting={adbConnecting}
                 connectStep={adbStep}
                 connectError={adbError}
+                wholeScreen={wholeScreen}
+                onToggleWholeScreen={() => {
+                  setWholeScreen((w) => !w);
+                  setDrawerOpen(false);
+                }}
+                onOpenDrawer={() => setDrawerOpen((d) => !d)}
+                onRequestApkInstall={() => apkInputRef.current?.click()}
                 onConnectUsb={() => void handleConnectUsb()}
                 onConnectWs={(url) => void handleConnectWs(url)}
                 onDisconnect={() => void handleDisconnectUsb()}
                 onFilesDropped={(fl) => void handlePushToUsbDevice(fl, '/sdcard/Download')}
-                onOpenCloudGuide={() => setNavSection('deploy')}
               />
             </div>
 
-            <div className="lg:col-span-6">
-              {adb && deviceInfo ? (
+            {adb && deviceInfo && (
+              <div className="lg:col-span-6">
                 <WebAdbWorkbench
                   adb={adb}
                   deviceInfo={deviceInfo}
@@ -750,61 +750,37 @@ export default function App() {
                   onRequestApkInstall={() => apkInputRef.current?.click()}
                   refreshTick={adbRefreshTick}
                 />
-              ) : (
-                <div className="space-y-4">
-                  <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Run Real Android Apps Without Plugging In a Phone
-                    </h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      Connect DroidPocket to a free <strong>GitHub Codespaces</strong> Redroid
-                      container over <span className="font-mono">wss://</span> (60 hrs/mo free, no
-                      phone or credit card needed), or plug in a phone via USB—keeping PC memory
-                      under ~50 MB while running real Play Store APKs.
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          Cloud Android (Codespaces)
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                          Run <span className="font-mono">bash cloud-android/start.sh</span> in a
-                          free Codespace and paste the <span className="font-mono">wss://</span>{' '}
-                          URL on the left.
-                        </p>
-                      </div>
-                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          Streaming Drag &amp; Drop
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                          Drop <span className="font-mono">.apk</span> packages or media files onto
-                          the screen to install or sync to <span className="font-mono">/sdcard</span>
-                          .
-                        </p>
-                      </div>
-                    </div>
-                  </div>
+              </div>
+            )}
 
-                  {/* Still let users inspect local APK manifests or use offline files before plugging in */}
-                  <TransferWorkbench
-                    files={files}
-                    onFilesDropped={handleFilesDropped}
-                    onRequestUpload={() => fileInputRef.current?.click()}
-                    onOpenFileInPhone={(file, targetApp) => {
-                      const app = apps.find((a) => a.builtInId === targetApp);
-                      if (app) {
-                        setRuntimeMode('sandbox');
-                        handleOpenApp(app.id, file.id);
-                      }
-                    }}
-                    onInstallApkFromVfs={handleInstallApkFromVfs}
-                    onDownloadToPc={(file) => void downloadVirtualFileToPc(file.id)}
-                    onDeleteFile={(file) => void handleDeleteFile(file)}
+            {/* Slide-over Workbench Drawer inside Whole Screen mode */}
+            {adb && deviceInfo && wholeScreen && drawerOpen && (
+              <div className="fixed inset-y-0 right-0 z-[60] w-full max-w-md bg-white dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+                <div className="h-11 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Files &amp; Apps
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(false)}
+                    aria-label="Close drawer"
+                    className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 thin-scrollbar">
+                  <WebAdbWorkbench
+                    adb={adb}
+                    deviceInfo={deviceInfo}
+                    onPushFiles={handlePushToUsbDevice}
+                    onRequestFileUpload={() => fileInputRef.current?.click()}
+                    onRequestApkInstall={() => apkInputRef.current?.click()}
+                    refreshTick={adbRefreshTick}
                   />
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         ) : (
           /* Offline Local WebView Sandbox Mode */
@@ -1039,35 +1015,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-4">
-          <span>DroidPocket · WebUSB Android Controller &amp; File Bridge</span>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setNavSection('files')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              File Bridge
-            </button>
-            <button
-              type="button"
-              onClick={() => setNavSection('library')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              Sample APKs
-            </button>
-            <button
-              type="button"
-              onClick={() => setNavSection('deploy')}
-              className="hover:text-slate-900 dark:hover:text-slate-200"
-            >
-              Vercel Config
-            </button>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 }

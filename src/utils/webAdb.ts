@@ -54,6 +54,11 @@ export interface RemoteFileEntry {
   mtime: number;
 }
 
+export const DEFAULT_CLOUD_ADB_URL = (
+  import.meta.env.VITE_CLOUD_ADB_URL ||
+  'https://curly-rotary-phone-jrgxp66999w3pgr4-7860.app.github.dev'
+).trim();
+
 export function isWebUsbSupported(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator && Boolean(AdbDaemonWebUsbDeviceManager.BROWSER);
 }
