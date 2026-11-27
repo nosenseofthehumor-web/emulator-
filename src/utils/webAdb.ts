@@ -182,7 +182,7 @@ export async function connectRemoteWsAdb(
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => {
       socket.close();
-      reject(new Error('WebSocket connection timed out. Ensure port 7860 is public and bridge.mjs is running.'));
+      reject(new Error('WebSocket connection timed out. Ensure port 7860 is Public and bridge.mjs is running.'));
     }, 10000);
 
     socket.onopen = () => {
@@ -191,7 +191,30 @@ export async function connectRemoteWsAdb(
     };
     socket.onerror = () => {
       clearTimeout(timeout);
-      reject(new Error('Unable to reach WebSocket bridge. Check the URL and ensure the bridge port is public.'));
+      const httpUrl = wsUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+      fetch(httpUrl, { mode: 'cors', credentials: 'omit' })
+        .then(async (res) => {
+          if (!res.ok) {
+            reject(
+              new Error(
+                `Bridge returned HTTP ${res.status}. Make sure bash cloud-android/start.sh is still running in Codespaces.`
+              )
+            );
+            return;
+          }
+          reject(
+            new Error(
+              'HTTP reached the bridge, but WebSocket upgrade failed. In Codespaces Ports tab, ensure Port Protocol is HTTP (not HTTPS) and Visibility is Public.'
+            )
+          );
+        })
+        .catch(() => {
+          reject(
+            new Error(
+              'Blocked by Codespaces authentication (Port 7860 is still Private). In Codespaces Ports tab: right-click port 7860 -> Port Visibility -> Public.'
+            )
+          );
+        });
     };
   });
 
