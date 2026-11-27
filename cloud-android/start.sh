@@ -36,19 +36,29 @@ if [ "$HAS_BINDER" -eq 1 ]; then
     androidboot.redroid_dpi=320 \
     androidboot.redroid_gpu_mode=guest
 elif [ -e /dev/kvm ]; then
-  ANDROID_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_${ANDROID_VERSION}.0}"
-  echo "[2/3] KVM detected -> Starting headless Android ${ANDROID_VERSION} Emulator (${ANDROID_IMAGE}) on port 5555..."
+  BASE_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_13.0}"
+  TARGET_API="${ANDROID_API:-35}"
+  echo "[2/3] KVM detected -> Starting headless Android 15 (API ${TARGET_API}) Emulator on port 5555..."
   docker run -d --name droidpocket-android \
     --privileged \
     --device /dev/kvm \
     --shm-size=1g \
     --entrypoint /bin/bash \
+    -v droidpocket-sysimg35:/opt/android/system-images/android-35 \
     -p 127.0.0.1:5555:5555 \
-    "$ANDROID_IMAGE" \
+    -e TARGET_API="$TARGET_API" \
+    "$BASE_IMAGE" \
     -lc '
       set -e
       sudo chown 1300:1301 /dev/kvm 2>/dev/null || true
-      SYS_IMG=$(find /opt/android/system-images -mindepth 3 -maxdepth 3 -type d | head -n1 | sed "s|/opt/android/||; s|/|;|g")
+      sudo mkdir -p "/opt/android/system-images/android-${TARGET_API}" /opt/android/licenses
+      sudo chown -R 1300:1301 "/opt/android/system-images/android-${TARGET_API}" /opt/android/licenses
+      if [ ! -d "/opt/android/system-images/android-${TARGET_API}/google_apis/x86_64" ]; then
+        echo "Downloading Android 15 (API ${TARGET_API}) system image via sdkmanager (first run only)..."
+        yes | sdkmanager --licenses >/dev/null 2>&1 || true
+        sdkmanager "system-images;android-${TARGET_API};google_apis;x86_64" || true
+      fi
+      SYS_IMG=$(find /opt/android/system-images -mindepth 3 -maxdepth 3 -type d | sort -r | head -n1 | sed "s|/opt/android/||; s|/|;|g")
       echo "Using system image: $SYS_IMG"
       echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
       CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"
@@ -59,7 +69,7 @@ hw.lcd.height=1520
 hw.lcd.density=320
 hw.ramSize=3072
 hw.keyboard=yes
-disk.dataPartition.size=6144M
+disk.dataPartition.size=4096M
 EOF
       fi
       CONTAINER_IP=$(hostname -i | cut -d" " -f1)
@@ -67,16 +77,17 @@ EOF
       exec emulator @droidpocket -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 3 -accel on -ports 5554,5555
     '
 
-  echo "Waiting for Android ${ANDROID_VERSION} to finish booting (usually 45-110s)..."
-  for i in $(seq 1 55); do
+  echo "Waiting for Android 15 to download (first time) and boot..."
+  for i in $(seq 1 120); do
     adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
     BOOTED=$(timeout 3 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
     if [ "$BOOTED" = "1" ]; then
-      echo "  Android ${ANDROID_VERSION} booted (READY)!"
+      echo "  Android 15 booted (READY)!"
       timeout 5 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
       break
     fi
-    echo "  Booting Android ${ANDROID_VERSION} ($i/55)..."
+    LAST_LOG=$(docker logs --tail 1 droidpocket-android 2>/dev/null | tr -d '\r' || true)
+    echo "  [$i/120] ${LAST_LOG:-booting...}"
     sleep 4
   done
   adb kill-server >/dev/null 2>&1 || true
