@@ -88,6 +88,16 @@ export default function App() {
   const [wholeScreen, setWholeScreen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  // Use the full screen automatically when a device connects (desktop/laptop only)
+  useEffect(() => {
+    if (adb) {
+      if (window.matchMedia('(min-width: 1024px)').matches) setWholeScreen(true);
+    } else {
+      setWholeScreen(false);
+      setDrawerOpen(false);
+    }
+  }, [adb]);
+
   // Offline Sandbox State
   const [profileId, setProfileId] = useState<DeviceProfileId>('pixel-go');
   const [landscape, setLandscape] = useState(false);
