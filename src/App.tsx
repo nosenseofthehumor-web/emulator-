@@ -37,7 +37,12 @@ import {
   connectWebAdbDevice,
   DEFAULT_CLOUD_ADB_URL,
   installApkOnDevice,
-  launchPackageOnDevice,
+  isInstallablePackageName,
+  isPackageInstalled,
+  type LaunchableApp,
+  launchApp,
+  listDeviceThirdPartyPackages,
+  listLaunchableApps,
   pushFileToDevice,
 } from './utils/webAdb';
 
@@ -422,25 +427,62 @@ export default function App() {
       if (!adb) return;
       const incoming = Array.from(fileList);
       for (const file of incoming) {
-        if (file.name.toLowerCase().endsWith('.apk')) {
-          showNotice('Installing APK via USB...', `${file.name} (${formatBytes(file.size)})`, 'info');
+        if (isInstallablePackageName(file.name)) {
+          showNotice('Installing app…', `${file.name} (${formatBytes(file.size)})`, 'info');
           try {
+            const before = new Set(await listDeviceThirdPartyPackages(adb).catch(() => [] as string[]));
             await installApkOnDevice(adb, file);
-            const parsed = await parseApkFile(file, file.name).catch(() => null);
-            if (parsed?.app.packageName) {
-              await launchPackageOnDevice(adb, parsed.app.packageName).catch(() => '');
+
+            // Work out which package we just installed (manifest first, then "what is new on the phone").
+            let pkg = '';
+            let appName = file.name.replace(/\.(apk|apks|xapk|apkm)$/i, '');
+            if (/\.apk$/i.test(file.name)) {
+              const parsed = await parseApkFile(file, file.name).catch(() => null);
+              if (parsed?.app.packageName) {
+                pkg = parsed.app.packageName;
+                appName = parsed.app.name || appName;
+              }
+            }
+            if (!pkg) {
+              const after = await listDeviceThirdPartyPackages(adb).catch(() => [] as string[]);
+              const added = after.filter((p) => !before.has(p));
+              if (added.length === 1) pkg = added[0];
+            }
+
+            if (pkg && !(await isPackageInstalled(adb, pkg))) {
+              throw new Error(
+                `Android said the install worked, but ${pkg} is not on the phone. Try installing again.`
+              );
+            }
+
+            if (pkg) {
+              const launchable = await listLaunchableApps(adb).catch(() => [] as LaunchableApp[]);
+              const target = launchable.find((a) => a.packageName === pkg) ?? {
+                packageName: pkg,
+                component: null,
+              };
+              const opened = await launchApp(adb, target).then(
+                () => true,
+                () => false
+              );
               showNotice(
-                `Installed & Launched ${parsed.app.name}`,
-                `${parsed.app.packageName} on ${deviceInfo?.model || 'Android'}`,
+                opened ? `Installed & opened ${appName}` : `Installed ${appName}`,
+                opened
+                  ? `${pkg} on ${deviceInfo?.model || 'Android'}`
+                  : `${pkg} is installed. Open it from the Apps button on the phone screen.`,
                 'success'
               );
             } else {
-              showNotice('APK Installed', `${file.name} installed on connected phone.`, 'success');
+              showNotice(
+                'App installed',
+                `${file.name} is installed. Open it from the Apps button on the phone screen.`,
+                'success'
+              );
             }
           } catch (err) {
             showNotice(
-              'APK Install Failed',
-              err instanceof Error ? err.message : 'PackageManager rejected APK.',
+              'App install failed',
+              err instanceof Error ? err.message : 'PackageManager rejected the file.',
               'error'
             );
           }
@@ -587,7 +629,7 @@ export default function App() {
       <input
         ref={apkInputRef}
         type="file"
-        accept=".apk"
+        accept=".apk,.apks,.xapk,.apkm"
         multiple
         className="hidden"
         onChange={(e) => {
