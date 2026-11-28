@@ -81,6 +81,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastSentPointRef = useRef<{ x: number; y: number } | null>(null);
   const lastMoveSentAtRef = useRef(0);
+  const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
+  const moveQueuedRef = useRef(false);
   const controlQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pollingBusyRef = useRef(false);
   const scrcpySessionRef = useRef<ScrcpySession | null>(null);
@@ -371,6 +373,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     pointerDownRef.current = { x: pt.x, y: pt.y, time: Date.now() };
     lastSentPointRef.current = rounded;
     lastMoveSentAtRef.current = performance.now();
+    pendingMoveRef.current = null;
 
     const controller = scrcpySessionRef.current?.controller;
     if (controller) {
@@ -396,31 +399,38 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     updateTouchIndicator(e.clientX, e.clientY);
     const controller = scrcpySessionRef.current?.controller;
     if (!controller) return;
-    const now = performance.now();
-    if (now - lastMoveSentAtRef.current < 10) return;
 
-    const pt = toDeviceCoords(e.clientX, e.clientY);
-    const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
-    const prev = lastSentPointRef.current;
-    if (prev && prev.x === rounded.x && prev.y === rounded.y) return;
+    // Latest-wins: while the network is busy, only the newest finger position is kept,
+    // so the cursor never lags behind your hand (no queue of stale moves).
+    const events =
+      typeof e.nativeEvent.getCoalescedEvents === 'function' ? e.nativeEvent.getCoalescedEvents() : [];
+    const last = events.length > 0 ? events[events.length - 1] : e.nativeEvent;
+    const pt = toDeviceCoords(last.clientX, last.clientY);
+    pendingMoveRef.current = { x: Math.round(pt.x), y: Math.round(pt.y) };
+    if (moveQueuedRef.current) return;
+    moveQueuedRef.current = true;
 
-    lastMoveSentAtRef.current = now;
-    lastSentPointRef.current = rounded;
-    const { w, h } = getVideoDimensions();
-
-    void enqueueControl(() =>
-      controller.injectTouch({
+    void enqueueControl(async () => {
+      moveQueuedRef.current = false;
+      const target = pendingMoveRef.current;
+      pendingMoveRef.current = null;
+      if (!target || !pointerDownRef.current) return;
+      const prev = lastSentPointRef.current;
+      if (prev && prev.x === target.x && prev.y === target.y) return;
+      lastSentPointRef.current = target;
+      const { w, h } = getVideoDimensions();
+      await controller.injectTouch({
         action: AndroidMotionEventAction.Move,
         pointerId: ScrcpyPointerId.Finger,
-        pointerX: rounded.x,
-        pointerY: rounded.y,
+        pointerX: target.x,
+        pointerY: target.y,
         videoWidth: w,
         videoHeight: h,
         pressure: 1,
         actionButton: 0,
         buttons: 0,
-      })
-    );
+      });
+    });
   };
 
   const handlePointerUp = async (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -436,6 +446,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const start = pointerDownRef.current;
     const prev = lastSentPointRef.current;
     pointerDownRef.current = null;
+    pendingMoveRef.current = null;
     lastSentPointRef.current = null;
     const end = toDeviceCoords(e.clientX, e.clientY);
     const rounded = { x: Math.round(end.x), y: Math.round(end.y) };
@@ -799,7 +810,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             ? undefined
             : {
                 aspectRatio: adb ? aspectRatio : '9 / 19',
-                height: 'min(80vh, 780px)',
+                height: 'min(90dvh, 1100px)',
                 maxWidth: '100%',
               }
         }
