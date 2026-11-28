@@ -21,12 +21,13 @@ elif grep -q binder /proc/filesystems 2>/dev/null; then
   fi
 fi
 
-echo "[0/3] DroidPocket Cloud Android launcher (v4) - checking Docker..."
+echo "[0/3] DroidPocket Cloud Android launcher (v6) - checking Docker..."
 docker rm -f droidpocket-android >/dev/null 2>&1 || true
 docker volume rm -f droidpocket-sysimg35 >/dev/null 2>&1 || true
 docker image prune -f >/dev/null 2>&1 || true
 
 ANDROID_VERSION="${ANDROID_VERSION:-13}"
+USE_PLAYSTORE="${USE_PLAYSTORE:-1}"
 
 if [ "$HAS_BINDER" -eq 1 ]; then
   echo "[2/3] Binder detected -> Starting Redroid Android ${ANDROID_VERSION} container on port 5555..."
@@ -41,45 +42,66 @@ if [ "$HAS_BINDER" -eq 1 ]; then
 elif [ -e /dev/kvm ]; then
   BASE_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_13.0}"
   HOST_CORES=$(nproc 2>/dev/null || echo 2)
-  EMU_CORES=$(( HOST_CORES > 2 ? HOST_CORES - 1 : 2 ))
-  EMU_RAM="${EMU_RAM:-2560}"
-  echo "[2/3] KVM detected -> Starting headless Android Emulator ($BASE_IMAGE, ${EMU_CORES} cores, ${EMU_RAM}MB RAM) on port 5555..."
+  EMU_CORES=$(( HOST_CORES > 4 ? HOST_CORES - 1 : HOST_CORES ))
+  EMU_RAM="${EMU_RAM:-3584}"
+  echo "[2/3] KVM detected -> Starting headless Android Emulator with Google Play ($BASE_IMAGE, ${EMU_CORES} cores, ${EMU_RAM}MB RAM)..."
   docker run -d --name droidpocket-android \
     --privileged \
     --device /dev/kvm \
     --shm-size=1g \
     --entrypoint /bin/bash \
+    -v droidpocket-playstore33:/opt/android/system-images/android-33/google_apis_playstore \
     -p 127.0.0.1:5555:5555 \
     -e EMU_CORES="$EMU_CORES" \
     -e EMU_RAM="$EMU_RAM" \
+    -e USE_PLAYSTORE="$USE_PLAYSTORE" \
     "$BASE_IMAGE" \
     -lc '
       set -e
       sudo chown 1300:1301 /dev/kvm 2>/dev/null || true
+      PLAY_DIR="/opt/android/system-images/android-33/google_apis_playstore"
+      sudo mkdir -p "$PLAY_DIR" /opt/android/licenses /opt/android/temp
+      sudo chown -R 1300:1301 "$PLAY_DIR" /opt/android/licenses /opt/android/temp
+      if [ "$USE_PLAYSTORE" = "1" ] && [ ! -f "$PLAY_DIR/x86_64/system.img" ]; then
+        rm -rf "${PLAY_DIR:?}/"* /opt/android/temp/* 2>/dev/null || true
+        FREE_MB=$(df -m /opt/android | awk "NR==2 {print \$4}")
+        if [ "${FREE_MB:-0}" -ge 6500 ]; then
+          echo "Downloading Google Play Store system image (android-33;google_apis_playstore;x86_64, first run only)..."
+          yes | sdkmanager --sdk_root=/opt/android --licenses >/dev/null 2>&1 || true
+          sdkmanager --sdk_root=/opt/android "system-images;android-33;google_apis_playstore;x86_64" || true
+          rm -rf /opt/android/temp/* /opt/android/.downloadIntermediates/* 2>/dev/null || true
+        else
+          echo "Skipping Play Store image download (only ${FREE_MB}MB free; need 6500MB). Using built-in Google APIs image."
+        fi
+        if [ ! -f "$PLAY_DIR/x86_64/system.img" ]; then
+          rm -rf "${PLAY_DIR:?}/"* 2>/dev/null || true
+        fi
+      fi
       SYS_IMG=$(find /opt/android/system-images -name "system.img" | sort -r | head -n1 | xargs -r dirname | sed "s|/opt/android/||; s|/|;|g")
       echo "Using system image: $SYS_IMG"
       echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
       CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"
       if [ -f "$CFG" ]; then
-        sed -i "/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d" "$CFG"
+        sed -i "/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d; /^PlayStore\.enabled=/d" "$CFG"
         cat >> "$CFG" <<EOF
 hw.lcd.width=720
 hw.lcd.height=1520
 hw.lcd.density=320
 hw.ramSize=${EMU_RAM}
 hw.keyboard=yes
-disk.dataPartition.size=1024M
+PlayStore.enabled=true
+disk.dataPartition.size=1536M
 sdcard.size=256M
 EOF
-        echo "AVD config: $(grep disk.dataPartition.size "$CFG") | Free host space: $(df -m /home/androidusr/.android/avd | awk "NR==2 {print \$4}") MB"
+        echo "AVD: $SYS_IMG | $(grep disk.dataPartition.size "$CFG") | Free: $(df -m /home/androidusr/.android/avd | awk "NR==2 {print \$4}") MB"
       fi
       CONTAINER_IP=$(hostname -i | cut -d" " -f1)
       socat tcp-listen:5555,bind="$CONTAINER_IP",reuseaddr,fork tcp:127.0.0.1:5555 &
       exec emulator @droidpocket -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory "${EMU_RAM}" -cores "${EMU_CORES}" -accel on -ports 5554,5555
     '
 
-  echo "Waiting for Android to boot (usually 25-45s)..."
-  for i in $(seq 1 90); do
+  echo "Waiting for Android to boot (first Play Store run downloads ~1.3GB once)..."
+  for i in $(seq 1 120); do
     if ! docker ps --format '{{.Names}}' | grep -qx droidpocket-android; then
       echo "ERROR: droidpocket-android exited unexpectedly. Container logs:"
       docker logs --tail 30 droidpocket-android 2>/dev/null || true
@@ -89,11 +111,11 @@ EOF
     BOOTED=$(timeout 3 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
     if [ "$BOOTED" = "1" ]; then
       echo "  Android booted (READY)!"
-      timeout 5 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put secure anr_show_background 0; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
+      timeout 6 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global hide_error_dialogs 1; settings put secure anr_show_background 0; cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
       break
     fi
     LAST_LOG=$(docker logs --tail 1 droidpocket-android 2>/dev/null | tr -d '\r' || true)
-    echo "  [$i/90] ${LAST_LOG:-booting...}"
+    echo "  [$i/120] ${LAST_LOG:-booting...}"
     sleep 3
   done
   adb kill-server >/dev/null 2>&1 || true

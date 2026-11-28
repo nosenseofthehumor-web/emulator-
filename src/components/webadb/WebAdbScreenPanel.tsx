@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import {
+  AndroidKeyCode,
+  AndroidKeyEventAction,
+  AndroidMotionEventAction,
+  ScrcpyPointerId,
+} from '@yume-chan/scrcpy';
+import {
   Camera,
   ChevronLeft,
   Circle,
@@ -22,6 +28,11 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  isScrcpyWebCodecsSupported,
+  type ScrcpySession,
+  startScrcpySession,
+} from '../../utils/scrcpyStream';
+import {
   type ConnectedDeviceInfo,
   DEFAULT_CLOUD_ADB_URL,
   drawFramebufferToCanvas,
@@ -31,6 +42,8 @@ import {
   sendDeviceTap,
   sendDeviceText,
 } from '../../utils/webAdb';
+
+type StreamMode = 'scrcpy-fast' | 'scrcpy-hd' | 'fb-5' | 'fb-12' | 'paused';
 
 interface WebAdbScreenPanelProps {
   adb: Adb | null;
@@ -66,7 +79,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const lastSentPointRef = useRef<{ x: number; y: number } | null>(null);
+  const lastMoveSentAtRef = useRef(0);
+  const controlQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pollingBusyRef = useRef(false);
+  const scrcpySessionRef = useRef<ScrcpySession | null>(null);
+  const wheelAccumRef = useRef<{
+    dx: number;
+    dy: number;
+    anchorX: number;
+    anchorY: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    inFlight: boolean;
+  }>({ dx: 0, dy: 0, anchorX: 360, anchorY: 760, timer: null, inFlight: false });
 
   const [connectMethod, setConnectMethod] = useState<'cloud' | 'usb'>('cloud');
   const [wsUrl, setWsUrl] = useState(() => {
@@ -77,20 +102,34 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       return DEFAULT_CLOUD_ADB_URL;
     }
   });
-  const [fps, setFps] = useState<0 | 2 | 5 | 8 | 12>(8);
+  const [streamMode, setStreamMode] = useState<StreamMode>(() =>
+    isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
+  );
+  const [lastActiveMode, setLastActiveMode] = useState<Exclude<StreamMode, 'paused'>>(() =>
+    isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
+  );
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showTextBar, setShowTextBar] = useState(false);
   const [textInput, setTextInput] = useState('');
+  const [touchIndicator, setTouchIndicator] = useState<{ x: number; y: number } | null>(null);
   const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({
     w: deviceInfo?.screenWidth || 720,
     h: deviceInfo?.screenHeight || 1520,
   });
 
   const webUsbOk = isWebUsbSupported();
+  const isScrcpyMode = streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd';
+
+  const enqueueControl = useCallback((fn: () => Promise<void>) => {
+    controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
+      // Ignore control errors if stream resets
+    });
+    return controlQueueRef.current;
+  }, []);
 
   const captureFrame = useCallback(async () => {
-    if (!adb || !canvasRef.current || pollingBusyRef.current) return;
+    if (!adb || !canvasRef.current || pollingBusyRef.current || isScrcpyMode) return;
     pollingBusyRef.current = true;
     try {
       const fb = await adb.framebuffer();
@@ -107,10 +146,54 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     } finally {
       pollingBusyRef.current = false;
     }
-  }, [adb]);
+  }, [adb, isScrcpyMode]);
 
   useEffect(() => {
-    if (!adb) return;
+    if (!adb || streamMode === 'paused') return;
+
+    if (streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd') {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      let cancelled = false;
+
+      startScrcpySession({
+        adb,
+        canvas,
+        preset: streamMode === 'scrcpy-hd' ? 'hd' : 'fast',
+        onResize: (w, h) => {
+          if (!cancelled) setFrameSize({ w, h });
+        },
+        onError: () => {
+          if (!cancelled) {
+            setStreamMode('fb-5');
+            setLastActiveMode('fb-5');
+          }
+        },
+      })
+        .then((session) => {
+          if (cancelled) {
+            void session.dispose();
+            return;
+          }
+          scrcpySessionRef.current = session;
+          setMirrorError(null);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setStreamMode('fb-5');
+            setLastActiveMode('fb-5');
+          }
+        });
+
+      return () => {
+        cancelled = true;
+        const active = scrcpySessionRef.current;
+        scrcpySessionRef.current = null;
+        if (active) void active.dispose();
+      };
+    }
+
+    const fbFps = streamMode === 'fb-12' ? 12 : 5;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -118,10 +201,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (cancelled) return;
       const startedAt = performance.now();
       await captureFrame();
-      if (cancelled || fps === 0) return;
-      const targetInterval = Math.round(1000 / fps);
+      if (cancelled) return;
+      const targetInterval = Math.round(1000 / fbFps);
       const elapsed = performance.now() - startedAt;
-      const waitMs = Math.max(16, targetInterval - elapsed);
+      const waitMs = Math.max(45, targetInterval - elapsed);
       timer = setTimeout(() => {
         void loop();
       }, waitMs);
@@ -132,65 +215,292 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [adb, fps, captureFrame]);
+  }, [adb, streamMode, captureFrame]);
 
-  const toDeviceCoords = (clientX: number, clientY: number) => {
+  const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+    const w = Math.max(1, (canvas && canvas.width > 0 ? canvas.width : frameSize.w) || 720);
+    const h = Math.max(1, (canvas && canvas.height > 0 ? canvas.height : frameSize.h) || 1520);
+    return { w, h };
+  }, [frameSize.h, frameSize.w]);
 
-    // Because object-contain may letterbox inside canvas element in whole-screen mode,
-    // calculate the actual rendered bitmap box inside rect.
-    const canvasAspect = frameSize.w / Math.max(1, frameSize.h);
-    const rectAspect = rect.width / Math.max(1, rect.height);
-    let drawW = rect.width;
-    let drawH = rect.height;
-    let offsetX = 0;
-    let offsetY = 0;
+  const toDeviceCoords = useCallback(
+    (clientX: number, clientY: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return { x: 0, y: 0 };
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
 
-    if (rectAspect > canvasAspect) {
-      drawH = rect.height;
-      drawW = drawH * canvasAspect;
-      offsetX = (rect.width - drawW) / 2;
-    } else {
-      drawW = rect.width;
-      drawH = drawW / canvasAspect;
-      offsetY = (rect.height - drawH) / 2;
-    }
+      const { w, h } = getVideoDimensions();
+      const canvasAspect = w / h;
+      const rectAspect = rect.width / rect.height;
+      let drawW = rect.width;
+      let drawH = rect.height;
+      let offsetX = 0;
+      let offsetY = 0;
 
-    const rx = (clientX - rect.left - offsetX) / Math.max(1, drawW);
-    const ry = (clientY - rect.top - offsetY) / Math.max(1, drawH);
-    return {
-      x: Math.max(0, Math.min(frameSize.w, rx * frameSize.w)),
-      y: Math.max(0, Math.min(frameSize.h, ry * frameSize.h)),
+      if (rectAspect > canvasAspect) {
+        drawH = rect.height;
+        drawW = drawH * canvasAspect;
+        offsetX = (rect.width - drawW) / 2;
+      } else {
+        drawW = rect.width;
+        drawH = drawW / canvasAspect;
+        offsetY = (rect.height - drawH) / 2;
+      }
+
+      const rx = (clientX - rect.left - offsetX) / Math.max(1, drawW);
+      const ry = (clientY - rect.top - offsetY) / Math.max(1, drawH);
+      return {
+        x: Math.max(0, Math.min(w - 1, rx * w)),
+        y: Math.max(0, Math.min(h - 1, ry * h)),
+      };
+    },
+    [getVideoDimensions]
+  );
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!adb || !canvas) return;
+
+    const flushWheel = async () => {
+      const state = wheelAccumRef.current;
+      if (state.inFlight || (Math.abs(state.dx) < 2 && Math.abs(state.dy) < 2)) return;
+
+      const rawDx = state.dx;
+      const rawDy = state.dy;
+      state.dx = 0;
+      state.dy = 0;
+      state.inFlight = true;
+
+      try {
+        const { w, h } = getVideoDimensions();
+        const scale = 2.6;
+        const maxY = Math.max(220, h * 0.45);
+        const maxX = Math.max(160, w * 0.45);
+        const shiftY = Math.max(-maxY, Math.min(maxY, -rawDy * scale));
+        const shiftX = Math.max(-maxX, Math.min(maxX, -rawDx * scale));
+
+        const safeMarginX = Math.min(80, w * 0.12);
+        const safeMarginY = Math.min(140, h * 0.15);
+        const startX = Math.max(safeMarginX, Math.min(w - safeMarginX, state.anchorX));
+        const startY = Math.max(safeMarginY, Math.min(h - safeMarginY, state.anchorY));
+        const endX = Math.max(20, Math.min(w - 20, startX + shiftX));
+        const endY = Math.max(60, Math.min(h - 60, startY + shiftY));
+
+        await sendDeviceSwipe(adb, startX, startY, endX, endY, 170);
+        setTimeout(() => void captureFrame(), 90);
+      } finally {
+        state.inFlight = false;
+        if (Math.abs(state.dx) >= 2 || Math.abs(state.dy) >= 2) {
+          void flushWheel();
+        }
+      }
     };
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const pt = toDeviceCoords(e.clientX, e.clientY);
+      const mult = e.deltaMode === 1 ? 36 : e.deltaMode === 2 ? 320 : 1;
+      const normDx = e.deltaX * mult;
+      const normDy = e.deltaY * mult;
+
+      const controller = scrcpySessionRef.current?.controller;
+      if (controller) {
+        const { w, h } = getVideoDimensions();
+        const scrollX = Math.max(-16, Math.min(16, -normDx / 45));
+        const scrollY = Math.max(-16, Math.min(16, -normDy / 45));
+        void enqueueControl(() =>
+          controller.injectScroll({
+            pointerX: Math.round(pt.x),
+            pointerY: Math.round(pt.y),
+            videoWidth: w,
+            videoHeight: h,
+            scrollX,
+            scrollY,
+            buttons: 0,
+          })
+        );
+        return;
+      }
+
+      const state = wheelAccumRef.current;
+      state.dx += normDx;
+      state.dy += normDy;
+      state.anchorX = pt.x;
+      state.anchorY = pt.y;
+
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        void flushWheel();
+      }, 75);
+    };
+
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', handleWheel);
+      if (wheelAccumRef.current.timer) {
+        clearTimeout(wheelAccumRef.current.timer);
+        wheelAccumRef.current.timer = null;
+      }
+    };
+  }, [adb, captureFrame, enqueueControl, getVideoDimensions, toDeviceCoords, isScrcpyMode]);
+
+  const updateTouchIndicator = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    setTouchIndicator({
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    });
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb) return;
     canvasRef.current?.focus();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+    updateTouchIndicator(e.clientX, e.clientY);
     const pt = toDeviceCoords(e.clientX, e.clientY);
+    const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
     pointerDownRef.current = { x: pt.x, y: pt.y, time: Date.now() };
+    lastSentPointRef.current = rounded;
+    lastMoveSentAtRef.current = performance.now();
+
+    const controller = scrcpySessionRef.current?.controller;
+    if (controller) {
+      const { w, h } = getVideoDimensions();
+      void enqueueControl(() =>
+        controller.injectTouch({
+          action: AndroidMotionEventAction.Down,
+          pointerId: ScrcpyPointerId.Finger,
+          pointerX: rounded.x,
+          pointerY: rounded.y,
+          videoWidth: w,
+          videoHeight: h,
+          pressure: 1,
+          actionButton: 0,
+          buttons: 0,
+        })
+      );
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!adb || !pointerDownRef.current) return;
+    updateTouchIndicator(e.clientX, e.clientY);
+    const controller = scrcpySessionRef.current?.controller;
+    if (!controller) return;
+    const now = performance.now();
+    if (now - lastMoveSentAtRef.current < 10) return;
+
+    const pt = toDeviceCoords(e.clientX, e.clientY);
+    const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
+    const prev = lastSentPointRef.current;
+    if (prev && prev.x === rounded.x && prev.y === rounded.y) return;
+
+    lastMoveSentAtRef.current = now;
+    lastSentPointRef.current = rounded;
+    const { w, h } = getVideoDimensions();
+
+    void enqueueControl(() =>
+      controller.injectTouch({
+        action: AndroidMotionEventAction.Move,
+        pointerId: ScrcpyPointerId.Finger,
+        pointerX: rounded.x,
+        pointerY: rounded.y,
+        videoWidth: w,
+        videoHeight: h,
+        pressure: 1,
+        actionButton: 0,
+        buttons: 0,
+      })
+    );
   };
 
   const handlePointerUp = async (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb || !pointerDownRef.current) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    setTouchIndicator(null);
     const start = pointerDownRef.current;
+    const prev = lastSentPointRef.current;
     pointerDownRef.current = null;
+    lastSentPointRef.current = null;
     const end = toDeviceCoords(e.clientX, e.clientY);
-    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const rounded = { x: Math.round(end.x), y: Math.round(end.y) };
 
-    if (dist < 18) {
+    const controller = scrcpySessionRef.current?.controller;
+    if (controller) {
+      const { w, h } = getVideoDimensions();
+      await enqueueControl(async () => {
+        if (prev && (prev.x !== rounded.x || prev.y !== rounded.y)) {
+          await controller.injectTouch({
+            action: AndroidMotionEventAction.Move,
+            pointerId: ScrcpyPointerId.Finger,
+            pointerX: rounded.x,
+            pointerY: rounded.y,
+            videoWidth: w,
+            videoHeight: h,
+            pressure: 1,
+            actionButton: 0,
+            buttons: 0,
+          });
+        }
+        await controller.injectTouch({
+          action: AndroidMotionEventAction.Up,
+          pointerId: ScrcpyPointerId.Finger,
+          pointerX: rounded.x,
+          pointerY: rounded.y,
+          videoWidth: w,
+          videoHeight: h,
+          pressure: 0,
+          actionButton: 0,
+          buttons: 0,
+        });
+      });
+      return;
+    }
+
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    if (dist < 14) {
       await sendDeviceTap(adb, end.x, end.y);
     } else {
-      await sendDeviceSwipe(adb, start.x, start.y, end.x, end.y, 220);
+      const durationMs = Math.max(110, Math.min(420, Date.now() - start.time));
+      await sendDeviceSwipe(adb, start.x, start.y, end.x, end.y, durationMs);
     }
-    setTimeout(() => void captureFrame(), 120);
+    setTimeout(() => void captureFrame(), 110);
   };
 
   const handleKey = async (keyCode: number) => {
     if (!adb) return;
+    const controller = scrcpySessionRef.current?.controller;
+    if (controller) {
+      const code = keyCode as AndroidKeyCode;
+      await controller.injectKeyCode({
+        action: AndroidKeyEventAction.Down,
+        keyCode: code,
+        repeat: 0,
+        metaState: 0,
+      });
+      await controller.injectKeyCode({
+        action: AndroidKeyEventAction.Up,
+        keyCode: code,
+        repeat: 0,
+        metaState: 0,
+      });
+      return;
+    }
     await sendDeviceKey(adb, keyCode);
     setTimeout(() => void captureFrame(), 140);
   };
@@ -200,14 +510,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const keyMap: Record<string, number> = {
-      Enter: 66,
-      Backspace: 67,
-      Escape: 4,
-      ArrowUp: 19,
-      ArrowDown: 20,
-      ArrowLeft: 21,
-      ArrowRight: 22,
-      Tab: 61,
+      Enter: AndroidKeyCode.Enter,
+      Backspace: AndroidKeyCode.Backspace,
+      Escape: AndroidKeyCode.AndroidBack,
+      ArrowUp: AndroidKeyCode.ArrowUp,
+      ArrowDown: AndroidKeyCode.ArrowDown,
+      ArrowLeft: AndroidKeyCode.ArrowLeft,
+      ArrowRight: AndroidKeyCode.ArrowRight,
+      PageUp: AndroidKeyCode.PageUp,
+      PageDown: AndroidKeyCode.PageDown,
+      Tab: AndroidKeyCode.Tab,
     };
 
     if (keyMap[e.key]) {
@@ -218,8 +530,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
     if (e.key.length === 1) {
       e.preventDefault();
-      await sendDeviceText(adb, e.key);
-      setTimeout(() => void captureFrame(), 140);
+      const controller = scrcpySessionRef.current?.controller;
+      if (controller) {
+        await controller.injectText(e.key);
+      } else {
+        await sendDeviceText(adb, e.key);
+        setTimeout(() => void captureFrame(), 140);
+      }
     }
   };
 
@@ -228,22 +545,29 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (!adb || !textInput.trim()) return;
     const val = textInput;
     setTextInput('');
-    await sendDeviceText(adb, val);
-    setTimeout(() => void captureFrame(), 160);
+    const controller = scrcpySessionRef.current?.controller;
+    if (controller) {
+      await controller.injectText(val);
+    } else {
+      await sendDeviceText(adb, val);
+      setTimeout(() => void captureFrame(), 160);
+    }
   };
 
-  const handleScreenshotDownload = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `android_${deviceInfo?.model || 'screen'}_${Date.now()}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
+  const handleScreenshotDownload = async () => {
+    let blob: Blob | null | undefined = null;
+    if (scrcpySessionRef.current?.decoder) {
+      blob = await scrcpySessionRef.current.decoder.snapshot();
+    } else if (canvasRef.current) {
+      blob = await new Promise<Blob | null>((resolve) => canvasRef.current?.toBlob(resolve));
+    }
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `android_${deviceInfo?.model || 'screen'}_${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleBrowserFullscreen = async () => {
@@ -295,20 +619,28 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         {adb && (
           <div className="flex items-center gap-1.5 shrink-0">
             <select
-              aria-label="Screen refresh rate"
-              value={fps}
-              onChange={(e) => setFps(Number(e.target.value) as 0 | 2 | 5 | 8 | 12)}
+              aria-label="Stream quality"
+              value={streamMode}
+              onChange={(e) => {
+                const next = e.target.value as StreamMode;
+                setStreamMode(next);
+                if (next !== 'paused') setLastActiveMode(next);
+              }}
               className={`px-2 py-1 rounded-lg text-xs font-mono border outline-none ${
                 wholeScreen
                   ? 'bg-slate-900 border-slate-700 text-slate-200'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
               }`}
             >
-              <option value={12}>12 FPS</option>
-              <option value={8}>8 FPS</option>
-              <option value={5}>5 FPS</option>
-              <option value={2}>2 FPS</option>
-              <option value={0}>Paused</option>
+              {isScrcpyWebCodecsSupported() && (
+                <>
+                  <option value="scrcpy-fast">60 FPS · Smooth</option>
+                  <option value="scrcpy-hd">60 FPS · HD</option>
+                </>
+              )}
+              <option value="fb-12">Capture · 12 FPS</option>
+              <option value="fb-5">Capture · 5 FPS</option>
+              <option value="paused">Paused</option>
             </select>
 
             {wholeScreen && onRequestApkInstall && (
@@ -337,23 +669,25 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => void captureFrame()}
-              title="Refresh screen"
-              aria-label="Refresh screen"
-              className={`p-1.5 rounded-lg border ${
-                wholeScreen
-                  ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
+            {!isScrcpyMode && (
+              <button
+                type="button"
+                onClick={() => void captureFrame()}
+                title="Refresh screen"
+                aria-label="Refresh screen"
+                className={`p-1.5 rounded-lg border ${
+                  wholeScreen
+                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <button
               type="button"
-              onClick={handleScreenshotDownload}
+              onClick={() => void handleScreenshotDownload()}
               title="Save PNG screenshot"
               aria-label="Save PNG screenshot"
               className={`p-1.5 rounded-lg border ${
@@ -367,16 +701,22 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
             <button
               type="button"
-              onClick={() => setFps((f) => (f === 0 ? 8 : 0))}
-              title={fps === 0 ? 'Resume stream' : 'Pause stream'}
-              aria-label={fps === 0 ? 'Resume stream' : 'Pause stream'}
+              onClick={() =>
+                setStreamMode((m) => (m === 'paused' ? lastActiveMode : 'paused'))
+              }
+              title={streamMode === 'paused' ? 'Resume stream' : 'Pause stream'}
+              aria-label={streamMode === 'paused' ? 'Resume stream' : 'Pause stream'}
               className={`p-1.5 rounded-lg border ${
                 wholeScreen
                   ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              {fps === 0 ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              {streamMode === 'paused' ? (
+                <Play className="w-3.5 h-3.5" />
+              ) : (
+                <Pause className="w-3.5 h-3.5" />
+              )}
             </button>
 
             <button
@@ -579,13 +919,44 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               {/* Live Interactive Device Canvas */}
               <div className="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
                 <canvas
+                  key={isScrcpyMode ? 'scrcpy-canvas' : 'fb-canvas'}
                   ref={canvasRef}
                   tabIndex={0}
                   onKeyDown={(e) => void handleCanvasKeyDown(e)}
                   onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
                   onPointerUp={(e) => void handlePointerUp(e)}
-                  className="w-full h-full object-contain cursor-pointer touch-none outline-none"
+                  onPointerCancel={(e) => {
+                    setTouchIndicator(null);
+                    if (pointerDownRef.current && scrcpySessionRef.current?.controller) {
+                      const pt = toDeviceCoords(e.clientX, e.clientY);
+                      const { w, h } = getVideoDimensions();
+                      const ctrl = scrcpySessionRef.current.controller;
+                      void enqueueControl(() =>
+                        ctrl.injectTouch({
+                          action: AndroidMotionEventAction.Up,
+                          pointerId: ScrcpyPointerId.Finger,
+                          pointerX: Math.round(pt.x),
+                          pointerY: Math.round(pt.y),
+                          videoWidth: w,
+                          videoHeight: h,
+                          pressure: 0,
+                          actionButton: 0,
+                          buttons: 0,
+                        })
+                      );
+                    }
+                    pointerDownRef.current = null;
+                    lastSentPointRef.current = null;
+                  }}
+                  className="w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none outline-none"
                 />
+                {touchIndicator && (
+                  <div
+                    className="absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 border-emerald-400/80 bg-emerald-400/20 pointer-events-none"
+                    style={{ left: touchIndicator.x, top: touchIndicator.y }}
+                  />
+                )}
                 {mirrorError && (
                   <div className="absolute inset-x-3 top-3 p-2 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px] text-amber-300 text-center">
                     {mirrorError}
