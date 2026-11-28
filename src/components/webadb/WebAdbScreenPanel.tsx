@@ -14,6 +14,7 @@ import {
   FolderOpen,
   HardDriveUpload,
   Keyboard,
+  LayoutGrid,
   Maximize,
   Maximize2,
   Minimize2,
@@ -29,9 +30,11 @@ import {
 } from 'lucide-react';
 import {
   isScrcpyWebCodecsSupported,
+  type ScrcpyPreset,
   type ScrcpySession,
   startScrcpySession,
 } from '../../utils/scrcpyStream';
+import { AppLauncher } from './AppLauncher';
 import {
   type ConnectedDeviceInfo,
   DEFAULT_CLOUD_ADB_URL,
@@ -78,7 +81,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    cx: number;
+    cy: number;
+    dragging: boolean;
+  } | null>(null);
+  const fbQueueRef = useRef<Array<() => Promise<void>>>([]);
+  const fbBusyRef = useRef(false);
   const lastSentPointRef = useRef<{ x: number; y: number } | null>(null);
   const lastMoveSentAtRef = useRef(0);
   const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
@@ -118,6 +130,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
   );
   const [mirrorError, setMirrorError] = useState<string | null>(null);
+  const [streamNote, setStreamNote] = useState('');
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showTextBar, setShowTextBar] = useState(false);
   const [textInput, setTextInput] = useState('');
@@ -138,7 +153,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, []);
 
   const captureFrame = useCallback(async () => {
-    if (!adb || !canvasRef.current || pollingBusyRef.current || isScrcpyMode) return;
+    if (!adb || !canvasRef.current || pollingBusyRef.current || fbBusyRef.current || isScrcpyMode) return;
     pollingBusyRef.current = true;
     try {
       const fb = await adb.framebuffer();
@@ -164,36 +179,57 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
+      const basePreset: ScrcpyPreset = streamMode === 'scrcpy-hd' ? 'hd' : 'fast';
+      const attempts: Array<{ preset: ScrcpyPreset; audio: boolean; label: string }> = [
+        { preset: basePreset, audio: true, label: 'full' },
+        { preset: basePreset, audio: false, label: 'no audio' },
+        { preset: 'safe', audio: false, label: 'compatibility' },
+      ];
 
-      startScrcpySession({
-        adb,
-        canvas,
-        preset: streamMode === 'scrcpy-hd' ? 'hd' : 'fast',
-        audio: true,
-        onResize: (w, h) => {
-          if (!cancelled) setFrameSize({ w, h });
-        },
-        onError: () => {
-          if (!cancelled) {
-            setStreamMode('fb-5');
-            setLastActiveMode('fb-5');
-          }
-        },
-      })
-        .then((session) => {
-          if (cancelled) {
-            void session.dispose();
+      const shortError = (err: unknown) =>
+        (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 260);
+
+      const fallBackToCapture = (reason: string) => {
+        if (cancelled) return;
+        setStreamNote(
+          `Fast touch stream failed (${reason || 'unknown error'}). Using slow screenshot mode, where taps are delayed.`
+        );
+        setStreamMode('fb-5');
+        setLastActiveMode('fb-5');
+      };
+
+      const run = async () => {
+        let lastError = '';
+        for (let i = 0; i < attempts.length; i++) {
+          if (cancelled) return;
+          const attempt = attempts[i];
+          setStreamNote(i === 0 ? '' : `Retrying stream (${attempt.label})…`);
+          try {
+            const session = await startScrcpySession({
+              adb,
+              canvas,
+              preset: attempt.preset,
+              audio: attempt.audio,
+              onResize: (w, h) => {
+                if (!cancelled) setFrameSize({ w, h });
+              },
+              onError: (err) => fallBackToCapture(shortError(err)),
+            });
+            if (cancelled) {
+              void session.dispose();
+              return;
+            }
+            scrcpySessionRef.current = session;
+            setMirrorError(null);
+            setStreamNote(i === 0 ? '' : `Running in ${attempt.label} mode.`);
             return;
+          } catch (err) {
+            lastError = shortError(err);
           }
-          scrcpySessionRef.current = session;
-          setMirrorError(null);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setStreamMode('fb-5');
-            setLastActiveMode('fb-5');
-          }
-        });
+        }
+        fallBackToCapture(lastError);
+      };
+      void run();
 
       return () => {
         cancelled = true;
@@ -367,8 +403,49 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     });
   };
 
+  // Movement under this many CSS pixels is still a "tap" (same idea as Android's touch slop).
+  const TAP_SLOP_PX = 12;
+  const LONG_PRESS_MS = 500;
+
+  const showRipple = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const key = Date.now();
+    setRipple({ x: clientX - rect.left, y: clientY - rect.top, key });
+    setTimeout(() => setRipple((r) => (r && r.key === key ? null : r)), 450);
+  };
+
+  // Screenshot mode has no touch channel, so taps go through `input`, which is slow on the phone.
+  // Run them one at a time (and never pile up more than 3) so the phone is not flooded.
+  const runFbAction = useCallback((fn: () => Promise<void>) => {
+    const queue = fbQueueRef.current;
+    queue.push(fn);
+    if (queue.length > 3) queue.shift();
+    if (fbBusyRef.current) return;
+    fbBusyRef.current = true;
+    void (async () => {
+      try {
+        while (fbQueueRef.current.length > 0) {
+          const next = fbQueueRef.current.shift();
+          if (!next) break;
+          try {
+            await next();
+          } catch {
+            // Ignore single input failures
+          }
+        }
+      } finally {
+        fbBusyRef.current = false;
+        setTimeout(() => void captureFrame(), 120);
+      }
+    })();
+  }, [captureFrame]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb) return;
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     canvasRef.current?.focus();
     scrcpySessionRef.current?.resumeAudio();
     try {
@@ -379,7 +456,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     updateTouchIndicator(e.clientX, e.clientY);
     const pt = toDeviceCoords(e.clientX, e.clientY);
     const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
-    pointerDownRef.current = { x: pt.x, y: pt.y, time: Date.now() };
+    pointerDownRef.current = {
+      x: pt.x,
+      y: pt.y,
+      time: Date.now(),
+      cx: e.clientX,
+      cy: e.clientY,
+      dragging: false,
+    };
     lastSentPointRef.current = rounded;
     lastMoveSentAtRef.current = performance.now();
     pendingMoveRef.current = null;
@@ -404,8 +488,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!adb || !pointerDownRef.current) return;
+    const down = pointerDownRef.current;
+    if (!adb || !down) return;
     updateTouchIndicator(e.clientX, e.clientY);
+
+    // Ignore tiny wobble so a tap stays a clean single touch instead of turning into a drag.
+    if (!down.dragging) {
+      if (Math.hypot(e.clientX - down.cx, e.clientY - down.cy) <= TAP_SLOP_PX) return;
+      down.dragging = true;
+    }
+
     const controller = scrcpySessionRef.current?.controller;
     if (!controller) return;
 
@@ -457,14 +549,18 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     pointerDownRef.current = null;
     pendingMoveRef.current = null;
     lastSentPointRef.current = null;
-    const end = toDeviceCoords(e.clientX, e.clientY);
+
+    const wasTap = !start.dragging;
+    if (wasTap) showRipple(start.cx, start.cy);
+    // A tap always lifts exactly where it landed, so the phone sees a clean single touch.
+    const end = wasTap ? { x: start.x, y: start.y } : toDeviceCoords(e.clientX, e.clientY);
     const rounded = { x: Math.round(end.x), y: Math.round(end.y) };
 
     const controller = scrcpySessionRef.current?.controller;
     if (controller) {
       const { w, h } = getVideoDimensions();
       await enqueueControl(async () => {
-        if (prev && (prev.x !== rounded.x || prev.y !== rounded.y)) {
+        if (!wasTap && prev && (prev.x !== rounded.x || prev.y !== rounded.y)) {
           await controller.injectTouch({
             action: AndroidMotionEventAction.Move,
             pointerId: ScrcpyPointerId.Finger,
@@ -492,14 +588,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       return;
     }
 
-    const dist = Math.hypot(end.x - start.x, end.y - start.y);
-    if (dist < 14) {
-      await sendDeviceTap(adb, end.x, end.y);
+    const heldMs = Date.now() - start.time;
+    if (wasTap && heldMs < LONG_PRESS_MS) {
+      runFbAction(() => sendDeviceTap(adb, end.x, end.y));
+    } else if (wasTap) {
+      runFbAction(() => sendDeviceSwipe(adb, end.x, end.y, end.x, end.y, Math.min(1500, heldMs)));
     } else {
-      const durationMs = Math.max(110, Math.min(420, Date.now() - start.time));
-      await sendDeviceSwipe(adb, start.x, start.y, end.x, end.y, durationMs);
+      const durationMs = Math.max(110, Math.min(420, heldMs));
+      runFbAction(() => sendDeviceSwipe(adb, start.x, start.y, end.x, end.y, durationMs));
     }
-    setTimeout(() => void captureFrame(), 110);
   };
 
   const handleKey = async (keyCode: number) => {
@@ -643,6 +740,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               value={streamMode}
               onChange={(e) => {
                 const next = e.target.value as StreamMode;
+                setStreamNote('');
                 setStreamMode(next);
                 if (next !== 'paused') setLastActiveMode(next);
               }}
@@ -968,18 +1066,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={(e) => void handlePointerUp(e)}
-                  onPointerCancel={(e) => {
+                  onPointerCancel={() => {
                     setTouchIndicator(null);
-                    if (pointerDownRef.current && scrcpySessionRef.current?.controller) {
-                      const pt = toDeviceCoords(e.clientX, e.clientY);
+                    const down = pointerDownRef.current;
+                    const ctrl = scrcpySessionRef.current?.controller;
+                    if (down && ctrl) {
+                      const last = lastSentPointRef.current ?? { x: Math.round(down.x), y: Math.round(down.y) };
                       const { w, h } = getVideoDimensions();
-                      const ctrl = scrcpySessionRef.current.controller;
                       void enqueueControl(() =>
                         ctrl.injectTouch({
                           action: AndroidMotionEventAction.Up,
                           pointerId: ScrcpyPointerId.Finger,
-                          pointerX: Math.round(pt.x),
-                          pointerY: Math.round(pt.y),
+                          pointerX: last.x,
+                          pointerY: last.y,
                           videoWidth: w,
                           videoHeight: h,
                           pressure: 0,
@@ -998,6 +1097,44 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                     className="absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 border-emerald-400/80 bg-emerald-400/20 pointer-events-none"
                     style={{ left: touchIndicator.x, top: touchIndicator.y }}
                   />
+                )}
+                {ripple && (
+                  <div
+                    key={ripple.key}
+                    className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full bg-white/40 pointer-events-none animate-ping"
+                    style={{ left: ripple.x, top: ripple.y }}
+                  />
+                )}
+                {streamNote && (
+                  <div className="absolute inset-x-2 bottom-2 z-30 p-2 rounded-lg bg-slate-900/95 border border-slate-700 text-[11px] text-amber-200 leading-snug flex items-start gap-2">
+                    <span className="flex-1 break-words">{streamNote}</span>
+                    {!isScrcpyMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStreamNote('');
+                          setStreamMode('scrcpy-fast');
+                          setLastActiveMode('scrcpy-fast');
+                        }}
+                        className="shrink-0 px-2 py-1 rounded-md bg-emerald-600 text-white font-medium hover:bg-emerald-700"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+                {launcherOpen && adb && (
+                  <div className="absolute inset-0 z-40">
+                    <AppLauncher
+                      adb={adb}
+                      fill
+                      onClose={() => setLauncherOpen(false)}
+                      onLaunched={() => {
+                        setLauncherOpen(false);
+                        setTimeout(() => void captureFrame(), 400);
+                      }}
+                    />
+                  </div>
                 )}
                 {mirrorError && (
                   <div className="absolute inset-x-3 top-3 p-2 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px] text-amber-300 text-center">
@@ -1054,6 +1191,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   className="p-1.5 rounded-lg hover:bg-slate-800"
                 >
                   <Circle className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLauncherOpen((o) => !o)}
+                  title="All apps (tap to open)"
+                  aria-label="All apps"
+                  className={`p-1.5 rounded-lg hover:bg-slate-800 ${launcherOpen ? 'text-emerald-400' : ''}`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"

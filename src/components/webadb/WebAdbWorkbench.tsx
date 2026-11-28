@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import {
   ArrowUp,
@@ -7,23 +7,20 @@ import {
   Folder,
   FolderInput,
   PackagePlus,
-  Play,
   RefreshCw,
   Terminal as TerminalIcon,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { formatBytes } from '../../utils/virtualFs';
+import { AppLauncher } from './AppLauncher';
 import {
   type ConnectedDeviceInfo,
   deleteDeviceFile,
-  launchPackageOnDevice,
   listDeviceDirectory,
-  listDeviceThirdPartyPackages,
   pullFileFromDevice,
   type RemoteFileEntry,
   runAdbShell,
-  uninstallPackageOnDevice,
 } from '../../utils/webAdb';
 
 interface WebAdbWorkbenchProps {
@@ -52,11 +49,6 @@ export const WebAdbWorkbench: React.FC<WebAdbWorkbenchProps> = ({
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
-  // Remote Packages State
-  const [packages, setPackages] = useState<string[]>([]);
-  const [pkgQuery, setPkgQuery] = useState('');
-  const [pkgLoading, setPkgLoading] = useState(false);
-
   // Shell State
   const [shellInput, setShellInput] = useState('');
   const [shellOutput, setShellOutput] = useState<string[]>([
@@ -79,33 +71,9 @@ export const WebAdbWorkbench: React.FC<WebAdbWorkbenchProps> = ({
     [adb]
   );
 
-  const loadPackages = useCallback(async () => {
-    setPkgLoading(true);
-    try {
-      const list = await listDeviceThirdPartyPackages(adb);
-      setPackages(list);
-    } finally {
-      setPkgLoading(false);
-    }
-  }, [adb]);
-
   useEffect(() => {
     void loadDirectory(cwd);
   }, [cwd, loadDirectory, refreshTick]);
-
-  useEffect(() => {
-    if (tab === 'apps') {
-      void loadPackages();
-    }
-  }, [tab, loadPackages, refreshTick]);
-
-  const filteredPackages = useMemo(
-    () =>
-      packages.filter(
-        (p) => !pkgQuery.trim() || p.toLowerCase().includes(pkgQuery.toLowerCase())
-      ),
-    [packages, pkgQuery]
-  );
 
   const handleRunShell = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -329,66 +297,7 @@ export const WebAdbWorkbench: React.FC<WebAdbWorkbenchProps> = ({
       )}
 
       {tab === 'apps' && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={pkgQuery}
-              onChange={(e) => setPkgQuery(e.target.value)}
-              placeholder="Filter installed packages..."
-              className="flex-1 px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 outline-none focus:border-emerald-600"
-            />
-            <button
-              type="button"
-              onClick={() => void loadPackages()}
-              className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
-              aria-label="Refresh packages"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${pkgLoading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-h-[380px] overflow-y-auto thin-scrollbar divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredPackages.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500">
-                {pkgLoading ? 'Querying PackageManager...' : 'No matching third-party apps found'}
-              </div>
-            ) : (
-              filteredPackages.map((pkg) => (
-                <div
-                  key={pkg}
-                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="font-mono text-slate-800 dark:text-slate-200 truncate">
-                    {pkg}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void launchPackageOnDevice(adb, pkg)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-600 text-white hover:bg-emerald-700"
-                    >
-                      <Play className="w-3 h-3" />
-                      Launch
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await uninstallPackageOnDevice(adb, pkg);
-                        await loadPackages();
-                      }}
-                      title="Uninstall app"
-                      aria-label={`Uninstall ${pkg}`}
-                      className="p-1.5 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <AppLauncher adb={adb} refreshTick={refreshTick} allowUninstall />
       )}
 
       {tab === 'shell' && (
