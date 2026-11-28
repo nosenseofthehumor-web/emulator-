@@ -169,7 +169,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         adb,
         canvas,
         preset: streamMode === 'scrcpy-hd' ? 'hd' : 'fast',
-        audio: deviceInfo?.transportKind === 'usb',
+        audio: true,
         onResize: (w, h) => {
           if (!cancelled) setFrameSize({ w, h });
         },
