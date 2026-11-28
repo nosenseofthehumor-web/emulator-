@@ -75,11 +75,22 @@ server.on('upgrade', (req, socket) => {
   console.log('[WS] Browser connected -> opening ADB tunnel');
   const adbSocket = net.createConnection({ host: ADB_HOST, port: ADB_PORT });
   let buffer = Buffer.alloc(0);
+  let pingTimer = null;
 
   const cleanup = () => {
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
     if (!socket.destroyed) socket.destroy();
     if (!adbSocket.destroyed) adbSocket.destroy();
   };
+
+  pingTimer = setInterval(() => {
+    if (!socket.destroyed) {
+      socket.write(encodeWsFrame(0x09, Buffer.alloc(0)));
+    }
+  }, 25000);
 
   adbSocket.on('connect', () => {
     console.log(`[ADB] Connected to ${ADB_HOST}:${ADB_PORT}`);
