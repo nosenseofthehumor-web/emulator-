@@ -104,6 +104,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       return DEFAULT_CLOUD_ADB_URL;
     }
   });
+  const [wakeKey, setWakeKey] = useState(() => {
+    try {
+      return localStorage.getItem('droidpocket_wake_key') || '';
+    } catch {
+      return '';
+    }
+  });
   const [streamMode, setStreamMode] = useState<StreamMode>(() =>
     isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
   );
@@ -162,6 +169,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         adb,
         canvas,
         preset: streamMode === 'scrcpy-hd' ? 'hd' : 'fast',
+        audio: deviceInfo?.transportKind === 'usb',
         onResize: (w, h) => {
           if (!cancelled) setFrameSize({ w, h });
         },
@@ -362,6 +370,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb) return;
     canvasRef.current?.focus();
+    scrcpySessionRef.current?.resumeAudio();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -879,6 +888,28 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                         }
                       }}
                       placeholder="https://...-7860.app.github.dev"
+                      className="w-full px-3 py-2.5 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                    />
+                    <label
+                      htmlFor="cloud-wake-key"
+                      className="block text-xs font-medium text-slate-300 pt-1"
+                    >
+                      Wake key (optional: starts your Codespace automatically)
+                    </label>
+                    <input
+                      id="cloud-wake-key"
+                      type="password"
+                      value={wakeKey}
+                      onChange={(e) => {
+                        setWakeKey(e.target.value);
+                        try {
+                          localStorage.setItem('droidpocket_wake_key', e.target.value.trim());
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      placeholder="WAKE_SECRET from Vercel"
+                      autoComplete="off"
                       className="w-full px-3 py-2.5 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
                     />
                   </div>
