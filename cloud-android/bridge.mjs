@@ -10,9 +10,38 @@ import http from 'node:http';
 import net from 'node:net';
 
 const PORT = Number(process.env.PORT || 7860);
+const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
 const ADB_HOST = process.env.ADB_TARGET_HOST || '127.0.0.1';
 const ADB_PORT = Number(process.env.ADB_TARGET_PORT || 5555);
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+// --- Access control (set via env; see setup-oracle.sh) ---
+// BRIDGE_TOKEN: secret; clients connect to wss://host/?token=SECRET
+// ALLOWED_ORIGINS: comma-separated, e.g. https://my-app.vercel.app (empty = any origin)
+const TOKEN = process.env.BRIDGE_TOKEN || '';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((x) => x.trim())
+  .filter(Boolean);
+
+function tokenOk(req) {
+  if (!TOKEN) return true;
+  let t = '';
+  try {
+    t = new URL(req.url || '/', 'http://bridge').searchParams.get('token') || '';
+  } catch {
+    return false;
+  }
+  const a = Buffer.from(t);
+  const b = Buffer.from(TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function originOk(req) {
+  if (ALLOWED_ORIGINS.length === 0) return true;
+  const o = req.headers.origin;
+  return Boolean(o) && ALLOWED_ORIGINS.includes(o);
+}
 
 function encodeWsFrame(opcode, payload) {
   const len = payload.length;
@@ -36,20 +65,28 @@ function encodeWsFrame(opcode, payload) {
 }
 
 const server = http.createServer((req, res) => {
+  const origin = req.headers.origin;
+  const allowOrigin =
+    ALLOWED_ORIGINS.length === 0 ? '*' : ALLOWED_ORIGINS.includes(origin) ? origin : 'null';
+  if (!tokenOk(req)) {
+    res.writeHead(401, { 'Access-Control-Allow-Origin': allowOrigin });
+    res.end('unauthorized');
+    return;
+  }
   res.writeHead(200, {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': allowOrigin,
   });
-  res.end(
-    JSON.stringify({
-      service: 'droidpocket-adb-ws-bridge',
-      target: `${ADB_HOST}:${ADB_PORT}`,
-      status: 'ready',
-    })
-  );
+  res.end(JSON.stringify({ service: 'droidpocket-adb-ws-bridge', status: 'ready' }));
 });
 
 server.on('upgrade', (req, socket) => {
+  if (!tokenOk(req) || !originOk(req)) {
+    console.warn('[WS] Rejected connection (bad token or origin)');
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
   const key = req.headers['sec-websocket-key'];
   if (!key) {
     socket.destroy();
@@ -168,6 +205,7 @@ server.on('upgrade', (req, socket) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log(`DroidPocket ADB WebSocket bridge listening on :${PORT} -> ${ADB_HOST}:${ADB_PORT}`);
+  if (!TOKEN) console.warn('WARNING: BRIDGE_TOKEN is not set - anyone with the URL can control the device.');
 });
