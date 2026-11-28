@@ -33,11 +33,13 @@ if [ "$HAS_BINDER" -eq 1 ]; then
   echo "[2/3] Binder detected -> Starting Redroid Android ${ANDROID_VERSION} container on port 5555..."
   docker run -d --name droidpocket-android \
     --privileged \
+    -v droidpocket-data:/data \
     -p 127.0.0.1:5555:5555 \
     "redroid/redroid:${ANDROID_VERSION}.0.0-latest" \
     androidboot.redroid_width=720 \
     androidboot.redroid_height=1560 \
     androidboot.redroid_dpi=320 \
+    androidboot.redroid_fps=60 \
     androidboot.redroid_gpu_mode=guest
 elif [ -e /dev/kvm ]; then
   BASE_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_13.0}"
