@@ -213,8 +213,8 @@ export default function App() {
       setAdbConnecting(true);
       setAdbError(null);
       setAdbStep('Connecting...');
-      try {
-        const result = await connectRemoteWsAdb(trimmed, (step) => setAdbStep(step));
+
+      const onConnected = (result: Awaited<ReturnType<typeof connectRemoteWsAdb>>) => {
         setAdb(result.adb);
         setDeviceInfo(result.info);
         setRuntimeMode('webadb');
@@ -231,9 +231,57 @@ export default function App() {
           setWholeScreen(false);
           showNotice('Disconnected', 'Cloud ADB session closed.', 'info');
         });
+      };
+
+      try {
+        onConnected(await connectRemoteWsAdb(trimmed, (step) => setAdbStep(step)));
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to connect to WebSocket bridge.';
-        setAdbError(msg);
+
+        // Optional: if a wake key is saved, start the Codespace for the user and keep retrying.
+        let wakeKey = '';
+        try {
+          wakeKey = (localStorage.getItem('droidpocket_wake_key') || '').trim();
+        } catch {
+          // Ignore
+        }
+        if (!wakeKey) {
+          setAdbError(msg);
+          return;
+        }
+
+        try {
+          setAdbStep('Starting your cloud emulator...');
+          const res = await fetch(`/api/wake?key=${encodeURIComponent(wakeKey)}`, { cache: 'no-store' });
+          if (!res.ok) {
+            const body = (await res.text().catch(() => '')).slice(0, 200);
+            setAdbError(
+              res.status === 401
+                ? 'Wake key was rejected. Check it matches WAKE_SECRET in Vercel.'
+                : `Could not start the Codespace (${res.status}). ${body}`
+            );
+            return;
+          }
+        } catch {
+          setAdbError(msg);
+          return;
+        }
+
+        const deadline = Date.now() + 5 * 60_000;
+        while (Date.now() < deadline) {
+          const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+          setAdbStep(`Waiting for the emulator to boot... (up to ${left}s)`);
+          await new Promise((r) => setTimeout(r, 10_000));
+          try {
+            onConnected(await connectRemoteWsAdb(trimmed, () => {}));
+            return;
+          } catch {
+            // Not ready yet; keep waiting
+          }
+        }
+        setAdbError(
+          'The emulator did not come up within 5 minutes. Check the Codespace in GitHub and /tmp/droidpocket-autostart.log.'
+        );
       } finally {
         setAdbConnecting(false);
         setAdbStep('');
