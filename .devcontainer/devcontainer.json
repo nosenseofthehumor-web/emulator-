@@ -14,10 +14,21 @@
   "portsAttributes": {
     "7860": {
       "label": "DroidPocket ADB WebSocket Bridge",
-      "visibility": "public",
-      "onAutoForward": "notify"
+      "onAutoForward": "silent"
     }
   },
-  "postCreateCommand": "chmod +x cloud-android/start.sh && sudo apt-get update && sudo apt-get install -y android-tools-adb && echo 'Ready! Run: bash cloud-android/start.sh'",
+  "secrets": {
+    "TS_AUTHKEY": {
+      "description": "Tailscale auth key (reusable, NO tags). Gives the emulator a permanent https URL."
+    },
+    "BRIDGE_TOKEN": {
+      "description": "Long random password for the bridge, e.g. output of: openssl rand -hex 24"
+    },
+    "ALLOWED_ORIGINS": {
+      "description": "Optional: your Vercel site, e.g. https://your-app.vercel.app"
+    }
+  },
+  "postCreateCommand": "chmod +x cloud-android/*.sh && sudo apt-get update && sudo apt-get install -y android-tools-adb",
+  "postStartCommand": "nohup bash cloud-android/codespace-autostart.sh > /tmp/droidpocket-autostart.log 2>&1 &",
   "remoteUser": "vscode"
 }
