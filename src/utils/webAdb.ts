@@ -7,7 +7,8 @@ import {
 } from '@yume-chan/adb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import { AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
-import { PackageManager } from '@yume-chan/android-bin';
+import { PackageManager, PackageManagerInstallSession } from '@yume-chan/android-bin';
+import JSZip from 'jszip';
 import {
   DuplexStreamFactory,
   MaybeConsumable,
@@ -63,18 +64,24 @@ export function isWebUsbSupported(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator && Boolean(AdbDaemonWebUsbDeviceManager.BROWSER);
 }
 
+async function drainText(stream: AdbReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    out += decoder.decode(value, { stream: true });
+  }
+  return out + decoder.decode();
+}
+
+/** Runs a shell command and returns stdout + stderr (so errors are visible instead of silently lost). */
 export async function runAdbShell(adb: Adb, command: string): Promise<string> {
   if (adb.subprocess.shellProtocol) {
     const proc = await adb.subprocess.shellProtocol.spawn(command);
-    const reader = proc.stdout.getReader();
-    const decoder = new TextDecoder();
-    let out = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      out += decoder.decode(value, { stream: true });
-    }
-    return out + decoder.decode();
+    const [out, err] = await Promise.all([drainText(proc.stdout), drainText(proc.stderr)]);
+    return out + err;
   }
   return adb.subprocess.noneProtocol.spawnWaitText(command);
 }
@@ -450,12 +457,87 @@ export async function deleteDeviceFile(adb: Adb, remotePath: string): Promise<vo
   await adb.rm(remotePath, { force: true });
 }
 
-export async function installApkOnDevice(adb: Adb, file: File | Blob): Promise<void> {
-  const pm = new PackageManager(adb);
-  await pm.installStream(file.size, blobToAdbStream(file), {
-    grantRuntimePermissions: true,
-    allowTest: true,
+const INSTALL_HINTS: Array<[RegExp, string]> = [
+  [/NO_MATCHING_ABIS/, "This app has no build for the phone's CPU. Try a different APK variant (arm64-v8a / x86_64 / universal)."],
+  [/INSUFFICIENT_STORAGE/, 'Not enough free storage on the phone.'],
+  [/OLDER_SDK/, "This app needs a newer Android version than the phone runs."],
+  [/NEWER_SDK/, 'This app is too old for the phone’s Android version.'],
+  [/VERSION_DOWNGRADE/, 'A newer version is already installed. Uninstall it first.'],
+  [/UPDATE_INCOMPATIBLE|SIGNATURE/, 'A copy signed with a different key is already installed. Uninstall it first.'],
+  [/MISSING_SPLIT/, 'This app is split into several files. Use the .apks / .xapk bundle instead of the base APK.'],
+  [/TEST_ONLY/, 'This is a test-only build.'],
+  [/PARSE_FAILED|NOT_APK|NO_CERTIFICATES/, 'The file is not a valid, signed APK (it may be corrupted or incomplete).'],
+  [/MISSING_SHARED_LIBRARY/, 'The app needs a system library this phone image does not have.'],
+];
+
+export function explainInstallError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err)).trim();
+  const hint = INSTALL_HINTS.find(([re]) => re.test(raw));
+  const code = raw.match(/INSTALL_[A-Z_]+/)?.[0];
+  if (hint) return `${hint[1]}${code ? ` (${code})` : ''}`;
+  return raw || 'PackageManager rejected the file.';
+}
+
+export function isInstallablePackageName(name: string): boolean {
+  return /\.(apk|apks|xapk|apkm)$/i.test(name);
+}
+
+const INSTALL_OPTIONS = {
+  grantRuntimePermissions: true,
+  allowTest: true,
+  requestDowngrade: true,
+} as const;
+
+async function installBundleOnDevice(adb: Adb, file: Blob): Promise<void> {
+  const zip = await JSZip.loadAsync(file);
+  const apkEntries = Object.values(zip.files).filter(
+    (f) => !f.dir && f.name.toLowerCase().endsWith('.apk')
+  );
+  if (apkEntries.length === 0) {
+    throw new Error('No .apk files were found inside this bundle.');
+  }
+
+  // Skip CPU-specific splits that do not match this device.
+  const abiRaw = await adb.getProp('ro.product.cpu.abilist').catch(() => '');
+  const deviceAbis = abiRaw
+    .split(',')
+    .map((a) => a.trim().replace(/-/g, '_'))
+    .filter(Boolean);
+  const allAbis = ['arm64_v8a', 'armeabi_v7a', 'armeabi', 'x86_64', 'x86', 'mips64', 'mips'];
+  const wanted = apkEntries.filter((entry) => {
+    const base = entry.name.toLowerCase().replace(/-/g, '_');
+    const abi = allAbis.find((a) => base.includes(`config.${a}`) || base.includes(`split_config.${a}`));
+    return !abi || deviceAbis.length === 0 || deviceAbis.includes(abi);
   });
+
+  const pm = new PackageManager(adb);
+  const session = await PackageManagerInstallSession.create(pm, INSTALL_OPTIONS);
+  try {
+    for (const entry of wanted) {
+      const blob = await entry.async('blob');
+      const baseName = entry.name.split('/').pop() || 'split.apk';
+      const splitName = baseName.replace(/[^A-Za-z0-9_.-]/g, '_');
+      await session.addSplitStream(splitName, blob.size, blobToAdbStream(blob));
+    }
+    await session.commit();
+  } catch (err) {
+    await session.abandon().catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function installApkOnDevice(adb: Adb, file: File | Blob): Promise<void> {
+  const name = file instanceof File ? file.name : '';
+  try {
+    if (/\.(apks|xapk|apkm)$/i.test(name)) {
+      await installBundleOnDevice(adb, file);
+      return;
+    }
+    const pm = new PackageManager(adb);
+    await pm.installStream(file.size, blobToAdbStream(file), INSTALL_OPTIONS);
+  } catch (err) {
+    throw new Error(explainInstallError(err));
+  }
 }
 
 export async function listDeviceThirdPartyPackages(adb: Adb): Promise<string[]> {
@@ -467,11 +549,136 @@ export async function listDeviceThirdPartyPackages(adb: Adb): Promise<string[]> 
   return pkgs.sort((a, b) => a.localeCompare(b));
 }
 
+export async function isPackageInstalled(adb: Adb, packageName: string): Promise<boolean> {
+  const out = await runAdbShell(adb, `pm path ${packageName}`).catch(() => '');
+  return out.includes('package:');
+}
+
+export interface LaunchableApp {
+  packageName: string;
+  /** "pkg/.Activity" when known; null means launch by package name only. */
+  component: string | null;
+  label: string;
+  isSystem: boolean;
+}
+
+const KNOWN_LABELS: Record<string, string> = {
+  'com.android.chrome': 'Chrome',
+  'com.android.vending': 'Play Store',
+  'com.android.settings': 'Settings',
+  'com.google.android.youtube': 'YouTube',
+  'com.google.android.gm': 'Gmail',
+  'com.google.android.apps.maps': 'Maps',
+  'com.google.android.googlequicksearchbox': 'Google',
+  'com.google.android.apps.photos': 'Photos',
+  'com.google.android.apps.messaging': 'Messages',
+  'com.google.android.dialer': 'Phone',
+  'com.google.android.contacts': 'Contacts',
+  'com.android.contacts': 'Contacts',
+  'com.android.camera2': 'Camera',
+  'com.google.android.calendar': 'Calendar',
+  'com.google.android.deskclock': 'Clock',
+  'com.google.android.calculator': 'Calculator',
+  'com.android.calculator2': 'Calculator',
+  'com.google.android.documentsui': 'Files',
+  'com.android.documentsui': 'Files',
+  'com.google.android.apps.docs': 'Drive',
+  'com.google.android.music': 'Music',
+  'com.google.android.videos': 'Play Movies',
+  'com.android.stk': 'SIM Toolkit',
+};
+
+function humanizePackage(pkg: string): string {
+  const known = KNOWN_LABELS[pkg];
+  if (known) return known;
+  const parts = pkg.split('.').filter((p) => !['com', 'org', 'net', 'android', 'google', 'apps', 'app', 'mobile'].includes(p));
+  const last = (parts[parts.length - 1] || pkg.split('.').pop() || pkg).replace(/[_-]+/g, ' ');
+  return last.charAt(0).toUpperCase() + last.slice(1);
+}
+
+async function listPackageNames(adb: Adb, flag: string): Promise<string[]> {
+  const out = await runAdbShell(adb, `pm list packages ${flag}`).catch(() => '');
+  return out
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('package:'))
+    .map((l) => l.slice('package:'.length).trim())
+    .filter(Boolean);
+}
+
+/** Lists every app that has a launcher icon (user-installed AND preloaded, e.g. Chrome). */
+export async function listLaunchableApps(adb: Adb): Promise<LaunchableApp[]> {
+  const [userPkgs, query] = await Promise.all([
+    listPackageNames(adb, '-3'),
+    runAdbShell(
+      adb,
+      'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER'
+    ).catch(() => ''),
+  ]);
+  const userSet = new Set(userPkgs);
+  const byPackage = new Map<string, LaunchableApp>();
+
+  for (const line of query.split('\n')) {
+    const m = line.trim().match(/^([A-Za-z0-9_.]+)\/([A-Za-z0-9_.$]+)$/);
+    if (!m) continue;
+    const [, pkg, cls] = m;
+    if (byPackage.has(pkg)) continue;
+    byPackage.set(pkg, {
+      packageName: pkg,
+      component: `${pkg}/${cls}`,
+      label: humanizePackage(pkg),
+      isSystem: !userSet.has(pkg),
+    });
+  }
+
+  // Fallback for images where the activity query is unavailable: list every package.
+  if (byPackage.size === 0) {
+    const all = await listPackageNames(adb, '');
+    for (const pkg of all) {
+      byPackage.set(pkg, {
+        packageName: pkg,
+        component: null,
+        label: humanizePackage(pkg),
+        isSystem: !userSet.has(pkg),
+      });
+    }
+  }
+  // User apps that somehow lack a launcher entry are still listed so they can be launched/removed.
+  for (const pkg of userPkgs) {
+    if (!byPackage.has(pkg)) {
+      byPackage.set(pkg, { packageName: pkg, component: null, label: humanizePackage(pkg), isSystem: false });
+    }
+  }
+
+  return Array.from(byPackage.values()).sort((a, b) => {
+    if (a.isSystem !== b.isSystem) return a.isSystem ? 1 : -1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
 export async function launchPackageOnDevice(adb: Adb, packageName: string): Promise<string> {
   return runAdbShell(
     adb,
     `monkey -p ${packageName} -c android.intent.category.LAUNCHER 1`
   );
+}
+
+/** Opens an app. Uses `am start` (fast) when the launcher activity is known, else `monkey`. */
+export async function launchApp(
+  adb: Adb,
+  app: { packageName: string; component: string | null }
+): Promise<void> {
+  if (app.component) {
+    const out = await runAdbShell(
+      adb,
+      `am start -n '${app.component}' -a android.intent.action.MAIN -c android.intent.category.LAUNCHER`
+    );
+    if (!/error|exception|does not exist|not found/i.test(out)) return;
+  }
+  const out = await launchPackageOnDevice(adb, app.packageName);
+  if (/no activities found|aborted|error|exception/i.test(out)) {
+    throw new Error(`Could not open ${app.packageName}. ${out.trim().split('\n')[0] || ''}`.trim());
+  }
 }
 
 export async function uninstallPackageOnDevice(adb: Adb, packageName: string): Promise<void> {
