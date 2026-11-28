@@ -79,8 +79,8 @@ export async function startScrcpySession({
     tunnelForward: true,
     videoCodec: 'h264',
     maxFps: 60,
-    maxSize: preset === 'fast' ? 800 : 0,
-    videoBitRate: preset === 'fast' ? 2_000_000 : 5_000_000,
+    maxSize: preset === 'fast' ? 1024 : 0,
+    videoBitRate: preset === 'fast' ? 4_000_000 : 8_000_000,
     powerOn: true,
     cleanup: true,
   });
