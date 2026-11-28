@@ -5,6 +5,7 @@ import {
   BitmapVideoFrameRenderer,
   WebCodecsVideoDecoder,
 } from '@yume-chan/scrcpy-decoder-webcodecs';
+import { playScrcpyAudio, type ScrcpyAudioPlayer } from './scrcpyAudio';
 import {
   ReadableStream as AdbReadableStream,
   WritableStream as AdbWritableStream,
@@ -42,6 +43,8 @@ export interface ScrcpySession {
   client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>>;
   decoder: WebCodecsVideoDecoder;
   controller: ScrcpyControlMessageWriter | undefined;
+  /** Call from a click/touch so the browser allows sound to start. */
+  resumeAudio: () => void;
   dispose: () => Promise<void>;
 }
 
@@ -49,6 +52,8 @@ export interface StartScrcpyOptions {
   adb: Adb;
   canvas: HTMLCanvasElement;
   preset: 'fast' | 'hd';
+  /** Forward phone audio to the browser (needs Android 11+). */
+  audio?: boolean;
   onResize: (width: number, height: number) => void;
   onError: (err: Error) => void;
 }
@@ -61,6 +66,7 @@ export async function startScrcpySession({
   adb,
   canvas,
   preset,
+  audio = false,
   onResize,
   onError,
 }: StartScrcpyOptions): Promise<ScrcpySession> {
@@ -73,7 +79,8 @@ export async function startScrcpySession({
 
   const options = new AdbScrcpyOptions3_3_3({
     video: true,
-    audio: false,
+    audio,
+    audioCodec: 'raw',
     control: true,
     clipboardAutosync: false,
     tunnelForward: true,
@@ -115,6 +122,17 @@ export async function startScrcpySession({
   });
 
   let disposed = false;
+  let audioPlayer: ScrcpyAudioPlayer | null = null;
+  if (audio && client.audioStream) {
+    void client.audioStream
+      .then((meta) => {
+        if (disposed) return;
+        audioPlayer = playScrcpyAudio(meta);
+      })
+      .catch(() => {
+        // Audio is optional; video keeps working without it
+      });
+  }
 
   void videoStream.stream.pipeTo(decoder.writable).catch((err) => {
     if (!disposed) {
@@ -132,9 +150,11 @@ export async function startScrcpySession({
     client,
     decoder,
     controller: client.controller,
+    resumeAudio: () => audioPlayer?.resume(),
     dispose: async () => {
       if (disposed) return;
       disposed = true;
+      audioPlayer?.dispose();
       removeResizeListener();
       try {
         decoder.dispose();
