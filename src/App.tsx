@@ -272,20 +272,27 @@ export default function App() {
           return;
         }
 
-        const deadline = Date.now() + 5 * 60_000;
+        // A cold start (Codespace wake + Android boot) can take 5-10 minutes, so wait up to 15.
+        let lastError = msg;
+        const startedAt = Date.now();
+        const deadline = startedAt + 15 * 60_000;
         while (Date.now() < deadline) {
-          const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-          setAdbStep(`Waiting for the emulator to boot... (up to ${left}s)`);
+          const secs = Math.round((Date.now() - startedAt) / 1000);
+          const mm = Math.floor(secs / 60);
+          const ss = String(secs % 60).padStart(2, '0');
+          setAdbStep(`Waiting for the emulator to boot... ${mm}:${ss} (a cold start can take up to ~10 min)`);
           await new Promise((r) => setTimeout(r, 10_000));
           try {
             onConnected(await connectRemoteWsAdb(trimmed, () => {}));
             return;
-          } catch {
-            // Not ready yet; keep waiting
+          } catch (retryErr) {
+            // Not ready yet; remember why so the final message is useful
+            lastError = retryErr instanceof Error ? retryErr.message : String(retryErr);
           }
         }
         setAdbError(
-          'The emulator did not come up within 5 minutes. Check the Codespace in GitHub and /tmp/droidpocket-autostart.log.'
+          `The emulator did not come up within 15 minutes. Last error: ${lastError} ` +
+            'Check /tmp/droidpocket-autostart.log and /tmp/droidpocket-start.log in the Codespace.'
         );
       } finally {
         setAdbConnecting(false);
