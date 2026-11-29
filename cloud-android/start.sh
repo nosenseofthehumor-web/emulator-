@@ -53,6 +53,7 @@ elif [ -e /dev/kvm ]; then
     --shm-size=1g \
     --entrypoint /bin/bash \
     -v droidpocket-playstore33:/opt/android/system-images/android-33/google_apis_playstore \
+    -v droidpocket-avd:/home/androidusr/.android/avd \
     -p 127.0.0.1:5555:5555 \
     -e EMU_CORES="$EMU_CORES" \
     -e EMU_RAM="$EMU_RAM" \
@@ -81,9 +82,16 @@ elif [ -e /dev/kvm ]; then
       fi
       SYS_IMG=$(find /opt/android/system-images -name "system.img" | sort -r | head -n1 | xargs -r dirname | sed "s|/opt/android/||; s|/|;|g")
       echo "Using system image: $SYS_IMG"
-      echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
-      CFG="/home/androidusr/.android/avd/droidpocket.avd/config.ini"
-      if [ -f "$CFG" ]; then
+      AVD_HOME="/home/androidusr/.android/avd"
+      sudo mkdir -p "$AVD_HOME"
+      sudo chown -R 1300:1301 /home/androidusr/.android 2>/dev/null || true
+      CFG="$AVD_HOME/droidpocket.avd/config.ini"
+      NEW_AVD=0
+      if [ ! -f "$CFG" ]; then
+        echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
+        NEW_AVD=1
+      fi
+      if [ "$NEW_AVD" = "1" ] && [ -f "$CFG" ]; then
         sed -i "/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d; /^PlayStore\.enabled=/d" "$CFG"
         cat >> "$CFG" <<EOF
 hw.lcd.width=720
@@ -92,14 +100,26 @@ hw.lcd.density=320
 hw.ramSize=${EMU_RAM}
 hw.keyboard=yes
 PlayStore.enabled=true
-disk.dataPartition.size=1536M
+disk.dataPartition.size=3072M
 sdcard.size=256M
 EOF
-        echo "AVD: $SYS_IMG | $(grep disk.dataPartition.size "$CFG") | Free: $(df -m /home/androidusr/.android/avd | awk "NR==2 {print \$4}") MB"
+        echo "AVD created: $SYS_IMG | $(grep disk.dataPartition.size "$CFG")"
+      else
+        echo "Reusing saved emulator (your apps and data are kept)."
+      fi
+      SNAP_NAME="droidpocket_boot"
+      SNAP_DIR="$AVD_HOME/droidpocket.avd/snapshots/$SNAP_NAME"
+      if [ -f "$AVD_HOME/snapshot_ok" ] && [ -d "$SNAP_DIR" ]; then
+        echo "Fast boot: restoring saved snapshot."
+        SNAP_ARGS="-snapshot $SNAP_NAME -no-snapshot-save"
+      else
+        rm -rf "$SNAP_DIR" "$AVD_HOME/snapshot_ok" 2>/dev/null || true
+        echo "Cold boot (a snapshot is saved afterwards, so later starts are faster)."
+        SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
       fi
       CONTAINER_IP=$(hostname -i | cut -d" " -f1)
       socat tcp-listen:5555,bind="$CONTAINER_IP",reuseaddr,fork tcp:127.0.0.1:5555 &
-      exec emulator @droidpocket -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory "${EMU_RAM}" -cores "${EMU_CORES}" -accel on -ports 5554,5555
+      exec emulator @droidpocket -no-window -no-audio -no-boot-anim $SNAP_ARGS -gpu swiftshader_indirect -memory "${EMU_RAM}" -cores "${EMU_CORES}" -accel on -ports 5554,5555
     '
 
   echo "Waiting for Android to boot (first Play Store run downloads ~1.3GB once)..."
@@ -114,6 +134,17 @@ EOF
     if [ "$BOOTED" = "1" ]; then
       echo "  Android booted (READY)!"
       timeout 6 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global hide_error_dialogs 1; settings put secure anr_show_background 0; cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
+      if ! docker exec droidpocket-android test -f /home/androidusr/.android/avd/snapshot_ok 2>/dev/null; then
+        echo "  Saving a fast-boot snapshot (one time, about a minute)..."
+        sleep 20
+        SNAP_OUT=$(timeout 240 docker exec droidpocket-android bash -lc 'ADB=$(command -v adb || echo /opt/android/platform-tools/adb); $ADB -s emulator-5554 emu avd snapshot save droidpocket_boot' 2>&1 || true)
+        if echo "$SNAP_OUT" | grep -q "^OK"; then
+          docker exec droidpocket-android touch /home/androidusr/.android/avd/snapshot_ok >/dev/null 2>&1 || true
+          echo "  Snapshot saved. Later starts will be much faster."
+        else
+          echo "  Could not save a snapshot (${SNAP_OUT:-no output}). Next start will cold boot as before."
+        fi
+      fi
       break
     fi
     LAST_LOG=$(docker logs --tail 1 droidpocket-android 2>/dev/null | tr -d '\r' || true)
