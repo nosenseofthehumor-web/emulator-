@@ -81,8 +81,14 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket) => {
-  if (!tokenOk(req) || !originOk(req)) {
-    console.warn('[WS] Rejected connection (bad token or origin)');
+  const okToken = tokenOk(req);
+  const okOrigin = originOk(req);
+  if (!okToken || !okOrigin) {
+    // Never print the token itself; only say which check failed and what origin was seen.
+    console.warn(
+      `[WS] Rejected: ${!okToken ? 'TOKEN missing/wrong' : ''}${!okToken && !okOrigin ? ' + ' : ''}` +
+        `${!okOrigin ? `ORIGIN not allowed (got "${req.headers.origin || 'none'}", allowed: ${ALLOWED_ORIGINS.join(', ') || 'any'})` : ''}`
+    );
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
