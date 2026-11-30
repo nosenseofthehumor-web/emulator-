@@ -107,6 +107,10 @@ EOF
       else
         echo "Reusing saved emulator (your apps and data are kept)."
       fi
+      # A run that was killed (Codespace stop / rebuild) leaves lock files in the saved volume, and the
+      # emulator then refuses to start ("multiple emulators with the same AVD"). Only one copy ever runs
+      # here (the old container is removed first), so clearing stale locks is safe.
+      find "$AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
       SNAP_NAME="droidpocket_boot"
       SNAP_DIR="$AVD_HOME/droidpocket.avd/snapshots/$SNAP_NAME"
       if [ -f "$AVD_HOME/snapshot_ok" ] && [ -d "$SNAP_DIR" ]; then
