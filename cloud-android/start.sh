@@ -195,9 +195,7 @@ start_kvm_android16() {
   HOST_CORES=$(nproc 2>/dev/null || echo 2)
   HOST_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 7800)
   if [ -z "${EMU_RAM:-}" ]; then
-    if [ "$HOST_RAM_MB" -ge 13000 ]; then
-      EMU_RAM=6144
-    elif [ "$HOST_RAM_MB" -ge 7000 ]; then
+    if [ "$HOST_RAM_MB" -ge 7000 ]; then
       EMU_RAM=4096
     else
       EMU_RAM=3072
@@ -228,7 +226,7 @@ hw.lcd.density=${EMU_DPI}
 hw.ramSize=${EMU_RAM}
 hw.cpu.ncore=${EMU_CORES}
 hw.keyboard=yes
-disk.dataPartition.size=6144M
+disk.dataPartition.size=4096M
 showDeviceFrame=no
 EOF
   fi
