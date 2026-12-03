@@ -31,6 +31,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # The runner only has ~18 GB free until the unused preinstalled toolchains
+      # (~20 GB) are gone, which is not enough to unpack the 4.2 GB Quickboot
+      # cache snapshot (a silent `No space left on device` kills the job).
+      # Delete them here, at idle I/O + nice priority: these are a few big
+      # directories of large files, so the delete is metadata-fast (~10 s)
+      # unlike the 146 s `chown -R` over the 400k-file SDK.
+      - name: Reclaim Runner SSD Space (frees ~20 GB in ~10s)
+        run: |
+          df -h / | tail -1
+          T0=$SECONDS
+          sudo ionice -c 3 nice -n 19 rm -rf \
+            /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
+          echo "reclaim took $((SECONDS-T0))s"
+          df -h / | tail -1
+
       - name: Restore Pre-Booted Android 16 + Play Store RAM Snapshot
         id: snap-cache
         uses: actions/cache/restore@v4
