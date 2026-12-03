@@ -324,6 +324,13 @@ export default function App() {
           cloudSessionActiveRef.current = true;
           currentCsState = statusRes.data.state || '';
           resolvedBackend = statusRes.data.backend;
+          if (
+            statusRes.data.backendOverride &&
+            statusRes.data.backendOverride !== cloudBackendModeRef.current
+          ) {
+            cloudBackendModeRef.current = statusRes.data.backendOverride;
+            setCloudBackendMode(statusRes.data.backendOverride);
+          }
           setCodespaceState(
             resolvedBackend === 'actions'
               ? `Actions · ${currentCsState || 'Idle'}`

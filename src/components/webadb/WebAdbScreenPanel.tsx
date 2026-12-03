@@ -1100,10 +1100,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                       onChange={(e) => onChangeCloudBackendMode(e.target.value as CloudBackendMode)}
                       className="w-full px-3 py-2 rounded-xl text-xs bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:border-emerald-500"
                     >
-                      <option value="auto">Auto (Codespace or GitHub Actions)</option>
-                      <option value="actions">GitHub Actions (Free 4-Core KVM · No Codespace)</option>
-                      <option value="codespaces">GitHub Codespaces</option>
+                      <option value="auto">Auto (GitHub Actions preferred)</option>
+                      <option value="actions">GitHub Actions (Free 4-Core KVM · ~2 min)</option>
+                      <option value="codespaces">GitHub Codespaces (slow · 15-25 min)</option>
                     </select>
+                    {cloudBackendMode === 'codespaces' && (
+                      <p className="text-[11px] leading-relaxed text-amber-400/90 bg-amber-500/5 border border-amber-500/20 rounded-lg px-2.5 py-2">
+                        Codespaces builds the Android SDK from scratch — the first start can take
+                        15&ndash;25 minutes and it may look frozen. GitHub Actions restores a
+                        pre-booted Android 16 snapshot in about 2 minutes. Switch to{' '}
+                        <span className="font-mono">GitHub Actions</span> unless you specifically
+                        need a Codespace.
+                      </p>
+                    )}
 
                     <label
                       htmlFor="cloud-wake-key"
