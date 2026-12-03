@@ -6,6 +6,7 @@
 #   - Oracle Cloud Always-Free ARM64 / Linux Binder hosts (Redroid Android 16 + MindTheGapps Play Store)
 #   - DevPod, WSL2, or any Linux KVM host
 set -euo pipefail
+trap 'rc=$?; if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$rc" -ne 0 ]; then echo "::error title=droidpocket-line::start.sh failed at line $LINENO (exit $rc): $BASH_COMMAND"; fi' ERR
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ARCH="$(uname -m)"
@@ -138,7 +139,7 @@ start_kvm_android16() {
     echo "  Found cached Android ${ANDROID_VERSION} system image: $SYS_PKG"
     if [ ! -f "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" ]; then
       echo "  Ensuring latest Android ${ANDROID_VERSION}-compatible emulator & platform-tools..."
-      yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator"
+      (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator"
     fi
   else
     echo "  Resolving official Android ${ANDROID_VERSION} (API ${ANDROID_API}) Google Play system image..."
@@ -171,8 +172,8 @@ start_kvm_android16() {
     SYS_PKG="${SYS_PKG:-system-images;android-${ANDROID_API};google_apis_playstore;${CPU_ABI}}"
 
     echo "  Installing latest emulator, platform-tools & $SYS_PKG (first run only, cached afterwards)..."
-    yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator" "$SYS_PKG"
-    yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+    (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator" "$SYS_PKG"
+    (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
     rm -rf "$ANDROID_SDK_ROOT/.temp" "$ANDROID_SDK_ROOT/.downloadIntermediates" 2>/dev/null || true
   fi
   touch "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" 2>/dev/null || true
