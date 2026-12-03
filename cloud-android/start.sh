@@ -516,6 +516,12 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
     fi
     sleep 0.5
   done
+  if [ ! -s /tmp/droidpocket-url.txt ]; then
+    echo "ERROR: cloudflared did not report a trycloudflare.com URL:"
+    cat /tmp/cloudflared.log || true
+    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-cf::$(tail -n 4 /tmp/cloudflared.log 2>/dev/null | tr '\n' ' ')"
+    exit 1
+  fi
 fi
 
 if [ "${START_BRIDGE:-1}" = "0" ]; then
