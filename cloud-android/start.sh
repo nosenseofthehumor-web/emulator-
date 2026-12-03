@@ -297,6 +297,26 @@ EOF
     launch_emu "swiftshader_indirect"
   fi
 
+  if [ "$RESTORING_SNAP" -eq 1 ]; then
+    # A Quickboot restore brings guest adbd back up holding sockets from the
+    # *previous* run's adb server, so the fresh host adb server sees the device
+    # as "offline" forever and every `getprop` returns empty. React to the
+    # emulator's own "Successfully loaded snapshot" line, then force a
+    # re-handshake instead of blindly burning the boot budget.
+    for _ in $(seq 1 120); do
+      grep -q "Successfully loaded snapshot" "$EMU_LOG" 2>/dev/null && break
+      kill -0 "$EMU_PID" 2>/dev/null || break
+      sleep 0.5
+    done
+    LOAD_SEC="$(grep -o 'loaded snapshot .* using [0-9]* ms' "$EMU_LOG" 2>/dev/null | tail -1 || true)"
+    echo "  Snapshot load: ${LOAD_SEC:-not reported}"
+    for _ in $(seq 1 20); do
+      [ "$("$ADB_BIN" -s emulator-5554 get-state 2>/dev/null | tr -d '\r\n' || true)" = "device" ] && break
+      "$ADB_BIN" reconnect offline >/dev/null 2>&1 || true
+      sleep 1
+    done
+  fi
+
   echo "  Waiting for Android ${ANDROID_VERSION} to become ready..."
   BOOTED=0
   MAX_ITERS=160
@@ -317,6 +337,9 @@ EOF
       BOOTED=1
       break
     fi
+    if [ $(( i % 6 )) -eq 0 ] && [ "$RESTORING_SNAP" -eq 1 ]; then
+      "$ADB_BIN" reconnect offline >/dev/null 2>&1 || true
+    fi
     if [ $(( i % 8 )) -eq 1 ]; then
       echo "  [$i/$MAX_ITERS] booting Android ${ANDROID_VERSION}..."
     fi
@@ -327,7 +350,8 @@ EOF
     echo "ERROR: Android did not finish booting in time. ADB devices & last emulator logs:"
     "$ADB_BIN" devices -l || true
     tail -n 60 "$EMU_LOG" || true
-    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-boot::Boot timeout. adb=$($("$ADB_BIN" devices | tr '\n' ';')) log=$(tail -n 3 "$EMU_LOG" | tr '\n' ' ')"
+    ADB_LIST="$("$ADB_BIN" devices | tr '\n' ';' || true)"
+    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-boot::Boot timeout. adb=${ADB_LIST} log=$(tail -n 3 "$EMU_LOG" | tr '\n' ' ')"
     exit 1
   fi
 
