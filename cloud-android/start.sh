@@ -101,9 +101,19 @@ start_kvm_android16() {
     fi
   fi
 
-  export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$SDK_BASE/sdk}"
+  if [ -d /usr/local/lib/android/sdk ]; then
+    sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk 2>/dev/null || true
+    export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+  else
+    export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$SDK_BASE/sdk}"
+  fi
   export ANDROID_HOME="$ANDROID_SDK_ROOT"
   export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$SDK_BASE/avd}"
+  export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+    echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+  fi
   mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_AVD_HOME" "$SDK_BASE/logs"
 
   SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
@@ -126,6 +136,10 @@ start_kvm_android16() {
   if [ -n "$INSTALLED_IMG" ]; then
     SYS_PKG=$(dirname "$INSTALLED_IMG" | sed "s|$ANDROID_SDK_ROOT/||; s|/|;|g")
     echo "  Found cached Android ${ANDROID_VERSION} system image: $SYS_PKG"
+    if [ ! -f "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" ]; then
+      echo "  Ensuring latest Android ${ANDROID_VERSION}-compatible emulator & platform-tools..."
+      yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator"
+    fi
   else
     echo "  Resolving official Android ${ANDROID_VERSION} (API ${ANDROID_API}) Google Play system image..."
     CPU_ABI="x86_64"
@@ -156,13 +170,12 @@ start_kvm_android16() {
     fi
     SYS_PKG="${SYS_PKG:-system-images;android-${ANDROID_API};google_apis_playstore;${CPU_ABI}}"
 
-    echo "  Installing emulator, platform-tools & $SYS_PKG (first run only, cached afterwards)..."
-    PKGS=("$SYS_PKG")
-    [ -x "$ANDROID_SDK_ROOT/platform-tools/adb" ] || PKGS+=("platform-tools")
-    [ -x "$ANDROID_SDK_ROOT/emulator/emulator" ] || PKGS+=("emulator")
-    "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "${PKGS[@]}"
+    echo "  Installing latest emulator, platform-tools & $SYS_PKG (first run only, cached afterwards)..."
+    yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator" "$SYS_PKG"
+    yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
     rm -rf "$ANDROID_SDK_ROOT/.temp" "$ANDROID_SDK_ROOT/.downloadIntermediates" 2>/dev/null || true
   fi
+  touch "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" 2>/dev/null || true
 
   ADB_BIN="$ANDROID_SDK_ROOT/platform-tools/adb"
   [ -x "$ADB_BIN" ] || ADB_BIN="$(command -v adb)"
@@ -186,13 +199,13 @@ start_kvm_android16() {
   EMU_CORES="${EMU_CORES:-$HOST_CORES}"
 
   if [ ! -f "$CFG" ]; then
-    echo "  Creating Pixel 9 / Android ${ANDROID_VERSION} AVD ($SYS_PKG)..."
-    echo "no" | "$AVDMANAGER" create avd -f -n "$AVD_NAME" -k "$SYS_PKG" -p "$AVD_DIR" -d "pixel_7" 2>/dev/null || \
-      echo "no" | "$AVDMANAGER" create avd -f -n "$AVD_NAME" -k "$SYS_PKG" -p "$AVD_DIR"
+    echo "  Creating Pixel / Android ${ANDROID_VERSION} AVD ($SYS_PKG)..."
+    echo "no" | "$AVDMANAGER" create avd --force -n "$AVD_NAME" --package "$SYS_PKG" --device "pixel_7" --sdcard "512M" 2>/dev/null || \
+      echo "no" | "$AVDMANAGER" create avd --force -n "$AVD_NAME" --package "$SYS_PKG" --sdcard "512M"
   fi
 
   # Tune AVD hardware profile for maximum KVM speed + Google Play compatibility
-  sed -i '/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.cpu\.ncore=/d; /^hw\.keyboard=/d; /^hw\.gpu\./d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d; /^PlayStore\.enabled=/d; /^fastboot\./d; /^showDeviceFrame=/d' "$CFG"
+  sed -i '/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.cpu\.ncore=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^PlayStore\.enabled=/d; /^showDeviceFrame=/d' "$CFG"
   PLAY_FLAG="false"
   echo "$SYS_PKG" | grep -q "playstore" && PLAY_FLAG="true"
   cat >> "$CFG" <<EOF
@@ -203,12 +216,7 @@ hw.lcd.density=${EMU_DPI}
 hw.ramSize=${EMU_RAM}
 hw.cpu.ncore=${EMU_CORES}
 hw.keyboard=yes
-hw.gpu.enabled=yes
-hw.gpu.mode=auto
 disk.dataPartition.size=6144M
-sdcard.size=512M
-fastboot.forceColdBoot=no
-fastboot.forceFastBoot=yes
 showDeviceFrame=no
 EOF
 
@@ -222,17 +230,30 @@ EOF
     SNAP_ARGS="-snapshot $SNAP_NAME -no-snapshot-save"
   else
     rm -rf "$SNAP_DIR" "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" 2>/dev/null || true
-    echo "[2/3] Cold Booting Android ${ANDROID_VERSION} (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM — saving fast snapshot after boot)..."
-    SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
+    echo "[2/3] Cold Booting Android ${ANDROID_VERSION} (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
+    SNAP_ARGS="-no-snapshot"
   fi
 
-  GPU_MODE="${EMU_GPU:-swangle_indirect}"
+  # Use swiftshader_indirect on headless cloud VMs without a DRI render node; swangle_indirect when GPU node exists
+  if [ -z "${EMU_GPU:-}" ]; then
+    if [ -e /dev/dri/renderD128 ]; then
+      GPU_MODE="swangle_indirect"
+    else
+      GPU_MODE="swiftshader_indirect"
+    fi
+  else
+    GPU_MODE="$EMU_GPU"
+  fi
+
   EMU_LOG="$SDK_BASE/logs/emulator.log"
   : > "$EMU_LOG"
+  "$ADB_BIN" start-server >/dev/null 2>&1 || true
 
   launch_emu() {
     local gpu="$1"
-    nohup "$EMU_BIN" @"$AVD_NAME" \
+    env -u RUNNER_TRACKING_ID nohup "$EMU_BIN" \
+      -port 5554 \
+      -avd "$AVD_NAME" \
       -no-window \
       -no-audio \
       -no-boot-anim \
@@ -242,13 +263,12 @@ EOF
       -memory "$EMU_RAM" \
       -cores "$EMU_CORES" \
       -accel on \
-      -ports 5554,5555 \
-      >> "$EMU_LOG" 2>&1 &
+      </dev/null >> "$EMU_LOG" 2>&1 &
     EMU_PID=$!
   }
 
   launch_emu "$GPU_MODE"
-  sleep 4
+  sleep 5
   if ! kill -0 "$EMU_PID" 2>/dev/null && [ "$GPU_MODE" != "swiftshader_indirect" ]; then
     echo "  GPU mode '$GPU_MODE' exited early; retrying with 'swiftshader_indirect'..."
     find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
@@ -257,38 +277,41 @@ EOF
 
   echo "  Waiting for Android ${ANDROID_VERSION} to finish booting..."
   BOOTED=0
-  for i in $(seq 1 120); do
+  for i in $(seq 1 150); do
     if ! kill -0 "$EMU_PID" 2>/dev/null; then
       echo "ERROR: Android emulator exited unexpectedly. Last logs:"
-      tail -n 35 "$EMU_LOG" || true
+      tail -n 50 "$EMU_LOG" || true
+      [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-boot::Emulator exited early: $(tail -n 3 "$EMU_LOG" | tr '\n' ' ')"
       exit 1
     fi
-    "$ADB_BIN" connect 127.0.0.1:5555 >/dev/null 2>&1 || true
-    STATE=$(timeout 3 "$ADB_BIN" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || \
-            timeout 3 "$ADB_BIN" -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    STATE=$(timeout 4 "$ADB_BIN" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ' || true)
     if [ "$STATE" = "1" ]; then
       BOOTED=1
       break
     fi
-    echo "  [$i/120] booting Android ${ANDROID_VERSION}..."
+    if [ $(( i % 5 )) -eq 1 ]; then
+      echo "  [$i/150] booting Android ${ANDROID_VERSION}..."
+    fi
     sleep 2
   done
 
   if [ "$BOOTED" -ne 1 ]; then
-    echo "ERROR: Android did not finish booting in time. Last logs:"
-    tail -n 40 "$EMU_LOG" || true
+    echo "ERROR: Android did not finish booting in time. ADB devices & last emulator logs:"
+    "$ADB_BIN" devices -l || true
+    tail -n 60 "$EMU_LOG" || true
+    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-boot::Boot timeout. adb=$($("$ADB_BIN" devices | tr '\n' ';')) log=$(tail -n 3 "$EMU_LOG" | tr '\n' ' ')"
     exit 1
   fi
 
   SERIAL="emulator-5554"
-  "$ADB_BIN" -s "$SERIAL" get-state >/dev/null 2>&1 || SERIAL="127.0.0.1:5555"
+  "$ADB_BIN" -s "$SERIAL" shell input keyevent 82 >/dev/null 2>&1 || true
   echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
   apply_fast_android_settings "$ADB_BIN" "$SERIAL"
 
-  if [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then
-    echo "  Saving Quickboot snapshot (makes all future wakes boot in ~8-12 seconds)..."
-    sleep 10
-    SNAP_OUT=$(timeout 180 "$ADB_BIN" -s emulator-5554 emu avd snapshot save "$SNAP_NAME" 2>&1 || true)
+  if [ "${SAVE_SNAPSHOT:-1}" = "1" ] && [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then
+    echo "  Saving Quickboot snapshot (makes future wakes boot in ~8-12 seconds)..."
+    sleep 6
+    SNAP_OUT=$(timeout 120 "$ADB_BIN" -s emulator-5554 emu avd snapshot save "$SNAP_NAME" 2>&1 || true)
     if echo "$SNAP_OUT" | grep -q "OK"; then
       touch "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
       echo "  Snapshot saved!"
@@ -401,7 +424,7 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
       -o /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
   fi
   pkill -f "cloudflared tunnel" 2>/dev/null || true
-  nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 > /tmp/cloudflared.log 2>&1 &
+  env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
   for _ in $(seq 1 25); do
     CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)
     if [ -n "$CF_URL" ]; then

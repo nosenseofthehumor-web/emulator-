@@ -158,6 +158,35 @@ async function resolveActionsRepo(pat) {
 }
 
 async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
+  // Fast path (~80ms pure GitHub JSON API): read X25519-encrypted check-run annotation
+  try {
+    const jobsRes = await fetch(`${GH_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=5`, {
+      headers: ghHeaders(pat),
+    });
+    if (jobsRes.ok) {
+      const jobsData = await jobsRes.json().catch(() => ({}));
+      const jobId = jobsData.jobs?.[0]?.id;
+      if (jobId) {
+        const annRes = await fetch(`${GH_API}/repos/${repo}/check-runs/${jobId}/annotations`, {
+          headers: ghHeaders(pat),
+        });
+        if (annRes.ok) {
+          const anns = await annRes.json().catch(() => []);
+          const match = Array.isArray(anns)
+            ? anns.find((a) => a.title === 'droidpocket-tunnel' && a.message)
+            : null;
+          if (match) {
+            const box = JSON.parse(Buffer.from(match.message.trim(), 'base64').toString('utf8'));
+            const url = decryptTunnelBox(secretSeed, box);
+            if (url) return url;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to artifact ZIP fallback
+  }
+
   const r = await fetch(
     `${GH_API}/repos/${repo}/actions/runs/${runId}/artifacts?per_page=10`,
     { headers: ghHeaders(pat) }
@@ -168,10 +197,14 @@ async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
   const tunnelArt = artifacts.find((a) => a.name === 'droidpocket-tunnel' && !a.expired);
   if (!tunnelArt?.archive_download_url) return '';
 
-  const zipRes = await fetch(tunnelArt.archive_download_url, {
+  let zipRes = await fetch(tunnelArt.archive_download_url, {
     headers: ghHeaders(pat),
-    redirect: 'follow',
+    redirect: 'manual',
   });
+  const redirectLoc = zipRes.headers.get('location');
+  if (redirectLoc) {
+    zipRes = await fetch(redirectLoc);
+  }
   if (!zipRes.ok) return '';
   const zipBuf = Buffer.from(await zipRes.arrayBuffer());
   const box = extractFirstJsonFromZip(zipBuf);

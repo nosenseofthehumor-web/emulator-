@@ -35,16 +35,18 @@ if (pubHex && /^[0-9a-f]{64}$/i.test(pubHex)) {
     .subarray(X25519_SPKI_PREFIX.length)
     .toString('hex');
 
-  fs.writeFileSync(
-    outPath,
-    JSON.stringify({
-      encrypted: true,
-      epk: epkHex,
-      iv: iv.toString('hex'),
-      tag: tag.toString('hex'),
-      ct: ct.toString('hex'),
-    })
-  );
+  const payloadJson = JSON.stringify({
+    encrypted: true,
+    epk: epkHex,
+    iv: iv.toString('hex'),
+    tag: tag.toString('hex'),
+    ct: ct.toString('hex'),
+  });
+  fs.writeFileSync(outPath, payloadJson);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const b64 = Buffer.from(payloadJson, 'utf8').toString('base64');
+    console.log(`::notice title=droidpocket-tunnel::${b64}`);
+  }
   console.log('Encrypted bridge tunnel metadata written to', outPath);
 } else {
   // Manual workflow trigger without Vercel public key: only store non-token base URL
