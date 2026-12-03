@@ -16,6 +16,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   ANDROID_SDK_ROOT: /home/runner/.droidpocket-android/sdk
   ANDROID_AVD_HOME: /home/runner/.droidpocket-android/avd
+  EMU_RAM: "3584"
 
 concurrency:
   group: droidpocket-cloud-android
@@ -27,6 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
+      - name: Free Runner SSD Headroom (~2s)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
+          df -h /
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
