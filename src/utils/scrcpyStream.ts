@@ -77,10 +77,13 @@ const PRESETS: Record<
 > = {
   // Ultra-fast preset tuned for cloud VMs (software H.264 encoder + zero B-frame latency)
   turbo: {
+    // 720p, constant bitrate, keyframe every second: on a GPU-less cloud VM the
+    // encoder is software, so CBR + no B-frames keeps frame pacing steady instead
+    // of letting bitrate spikes stall the queue (which reads as "laggy").
     maxSize: 720,
-    videoBitRate: 2_200_000,
+    videoBitRate: 2_600_000,
     maxFps: 60,
-    codecOpts: 'i-frame-interval=2,max-bframes=0',
+    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
   },
   fast: {
     maxSize: 1024,

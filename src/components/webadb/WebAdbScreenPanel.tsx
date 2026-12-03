@@ -581,17 +581,21 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (prev && prev.x === target.x && prev.y === target.y) return;
       lastSentPointRef.current = target;
       const { w, h } = getVideoDimensions();
-      await controller.injectTouch({
-        action: AndroidMotionEventAction.Move,
-        pointerId: ScrcpyPointerId.Finger,
-        pointerX: target.x,
-        pointerY: target.y,
-        videoWidth: w,
-        videoHeight: h,
-        pressure: 1,
-        actionButton: 0,
-        buttons: 0,
-      });
+      // Fire-and-forget: control messages are ordered on the stream, so waiting
+      // for each write only adds one network round-trip of lag per finger move.
+      void controller
+        .injectTouch({
+          action: AndroidMotionEventAction.Move,
+          pointerId: ScrcpyPointerId.Finger,
+          pointerX: target.x,
+          pointerY: target.y,
+          videoWidth: w,
+          videoHeight: h,
+          pressure: 1,
+          actionButton: 0,
+          buttons: 0,
+        })
+        .catch(() => undefined);
     });
   };
 
