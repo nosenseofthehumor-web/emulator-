@@ -279,7 +279,7 @@ export default function App() {
       setAdbStep('Checking cloud emulator status...');
 
       const backend = cloudBackendModeRef.current;
-      const stopHook =
+      const getStopHook = () =>
         autoStopPolicyRef.current !== 'manual'
           ? buildStopWebhookUrl(wakeKey, backend)
           : '';
@@ -349,7 +349,11 @@ export default function App() {
         let initialConnectErr = '';
         if (targetUrl && (!lifecycleConfigured || currentCsState === 'Available')) {
           try {
-            const res = await connectRemoteWsAdb(targetUrl, (step) => setAdbStep(step), stopHook);
+            const res = await connectRemoteWsAdb(
+              targetUrl,
+              (step) => setAdbStep(step),
+              getStopHook()
+            );
             onConnected(res, targetUrl);
             return;
           } catch (err) {
@@ -416,7 +420,7 @@ export default function App() {
 
           if (readyToProbeWs) {
             try {
-              const res = await connectRemoteWsAdb(targetUrl, () => {}, stopHook);
+              const res = await connectRemoteWsAdb(targetUrl, () => {}, getStopHook());
               onConnected(res, targetUrl);
               return;
             } catch (retryErr) {
