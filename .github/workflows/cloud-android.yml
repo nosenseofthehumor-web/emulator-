@@ -28,13 +28,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
-      - name: Free Runner SSD Headroom (~2s)
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
-          df -h /
-
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Reclaim Runner SSD Space in Background (0s wait)
+        run: |
+          env -u RUNNER_TRACKING_ID nohup sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell </dev/null >/dev/null 2>&1 &
 
       - name: Restore Pre-Booted Android 16 + Play Store RAM Snapshot
         id: snap-cache
@@ -46,6 +45,7 @@ jobs:
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
         run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
           chmod +x cloud-android/*.sh
           ANDROID_VERSION=16 \
           ANDROID_API=36 \
