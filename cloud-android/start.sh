@@ -92,7 +92,7 @@ start_kvm_android16() {
       libasound2
   fi
 
-  # Choose persistent storage path with the most free disk space (keeps git workspace clean)
+  # Choose persistent user-owned storage path (zero root chown overhead, clean single-dir caching)
   SDK_BASE="$HOME/.droidpocket-android"
   if [ -d /workspaces ] && [ -w /workspaces ]; then
     HOME_FREE=$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
@@ -102,9 +102,8 @@ start_kvm_android16() {
     fi
   fi
 
-  if [ -d /usr/local/lib/android/sdk ]; then
-    sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk 2>/dev/null || true
-    export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+  if [ "${ANDROID_SDK_ROOT:-}" = "/usr/local/lib/android/sdk" ]; then
+    export ANDROID_SDK_ROOT="$SDK_BASE/sdk"
   else
     export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$SDK_BASE/sdk}"
   fi
@@ -115,8 +114,11 @@ start_kvm_android16() {
     echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
     echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
   fi
-  mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_AVD_HOME" "$SDK_BASE/logs"
+  mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_AVD_HOME" "$SDK_BASE/logs" "$SDK_BASE/bin"
 
+  if [ -x /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager ] && [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+    ln -sf /usr/local/lib/android/sdk/cmdline-tools/latest "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+  fi
   SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
   AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
 
@@ -359,6 +361,7 @@ EOF
       sleep 1
     done
     find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
+    [ -L "$ANDROID_SDK_ROOT/cmdline-tools/latest" ] && rm -f "$ANDROID_SDK_ROOT/cmdline-tools/latest" || true
     "$ADB_BIN" kill-server >/dev/null 2>&1 || true
     echo "  Clean Quickboot snapshot sealed!"
     exit 0
@@ -441,7 +444,8 @@ EOF
 }
 
 # Ensure & pre-start Cloudflare Quick Tunnel IN PARALLEL before Android boots (saves ~8-12s!)
-CACHED_CF="/usr/local/lib/android/sdk/cloudflared"
+CACHED_CF="$HOME/.droidpocket-android/bin/cloudflared"
+mkdir -p "$HOME/.droidpocket-android/bin"
 if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; then
   if ! command -v cloudflared >/dev/null 2>&1; then
     if [ -x "$CACHED_CF" ]; then
@@ -452,7 +456,7 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1
       [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CF_ARCH="arm64"
       sudo curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" \
         -o /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
-      [ -d /usr/local/lib/android/sdk ] && cp /usr/local/bin/cloudflared "$CACHED_CF" 2>/dev/null || true
+      cp /usr/local/bin/cloudflared "$CACHED_CF" 2>/dev/null || true
     fi
   fi
   if [ "${USE_CLOUDFLARED:-0}" = "1" ] && [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ]; then

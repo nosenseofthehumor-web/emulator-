@@ -14,6 +14,8 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  ANDROID_SDK_ROOT: /home/runner/.droidpocket-android/sdk
+  ANDROID_AVD_HOME: /home/runner/.droidpocket-android/avd
 
 concurrency:
   group: droidpocket-cloud-android
@@ -28,22 +30,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Grant write access to Android SDK directory
-        run: |
-          sudo mkdir -p /usr/local/lib/android/sdk
-          sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
-
       - name: Restore Pre-Booted Android 16 + Play Store RAM Snapshot
         id: snap-cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            /usr/local/lib/android/sdk/emulator
-            /usr/local/lib/android/sdk/platform-tools
-            /usr/local/lib/android/sdk/system-images/android-36
-            /usr/local/lib/android/sdk/cloudflared
-            ~/.droidpocket-android/avd
-          key: droidpocket-fastsnap-a36-v1
+          path: ~/.droidpocket-android
+          key: droidpocket-fastsnap-a36-v2
 
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
@@ -59,13 +51,8 @@ jobs:
         if: steps.snap-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: |
-            /usr/local/lib/android/sdk/emulator
-            /usr/local/lib/android/sdk/platform-tools
-            /usr/local/lib/android/sdk/system-images/android-36
-            /usr/local/lib/android/sdk/cloudflared
-            ~/.droidpocket-android/avd
-          key: droidpocket-fastsnap-a36-v1
+          path: ~/.droidpocket-android
+          key: droidpocket-fastsnap-a36-v2
 
       - name: Boot Android 16 from Snapshot (~6s) + Parallel HTTPS Tunnel
         env:
@@ -103,7 +90,7 @@ jobs:
       - name: Run ADB WebSocket Bridge (Warm Standby for <1s Reconnects)
         env:
           AUTO_STOP_ENABLED: "1"
-          AUTO_STOP_IDLE_SEC: ${{ inputs.idle_stop_sec || (github.event.repository.private && '720' || '2700') }}
+          AUTO_STOP_IDLE_SEC: ${{ inputs.idle_stop_sec || (github.event.repository.private && '900' || '2700') }}
           BOOT_IDLE_STOP_SEC: "1200"
         run: |
           node cloud-android/bridge.mjs
