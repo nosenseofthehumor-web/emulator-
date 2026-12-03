@@ -61,9 +61,32 @@ apply_fast_android_settings() {
     svc power stayon true 2>/dev/null || true
     cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true
     cmd device_config set_sync_disabled_for_tests persistent 2>/dev/null || true
-    cmd device_config put activity_manager max_cached_processes 8 2>/dev/null || true
+    cmd device_config put activity_manager max_cached_processes 24 2>/dev/null || true
     am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
   ' >/dev/null 2>&1 || true
+}
+
+# Runtime tuning that is cheap and safe to re-apply on every boot, including a
+# Quickboot restore (the seal-time snapshot may predate these values).
+apply_runtime_tuning() {
+  local ADB_BIN="$1"
+  local SERIAL="$2"
+  # There is no GPU on the CI runner: every pixel is drawn by SwiftShader on the
+  # vCPU, and then encoded by a software H.264 encoder. 1080x2400 is ~2.3x the
+  # pixels of 720x1600 for no visible benefit at 720p streaming.
+  timeout 10 "$ADB_BIN" -s "$SERIAL" shell '
+    wm size 720x1600 2>/dev/null || true
+    wm density 320 2>/dev/null || true
+    cmd media_session volume --stream 3 --set 15 2>/dev/null || true
+    media volume --stream 3 --set 15 2>/dev/null || true
+    settings put system volume_music 15 2>/dev/null || true
+    settings put system volume_alarm 15 2>/dev/null || true
+  ' >/dev/null 2>&1 || true
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    local DISPLAY_NOW
+    DISPLAY_NOW="$(timeout 5 "$ADB_BIN" -s "$SERIAL" shell wm size 2>/dev/null | tr -d '\r' | tr '\n' ' ' || true)"
+    echo "::notice title=droidpocket-display::${DISPLAY_NOW:-wm size unavailable}"
+  fi
 }
 
 start_kvm_android16() {
@@ -381,8 +404,11 @@ EOF
     "$ADB_BIN" -s "$SERIAL" shell input keyevent 82 >/dev/null 2>&1 || true
     echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
     apply_fast_android_settings "$ADB_BIN" "$SERIAL"
+    apply_runtime_tuning "$ADB_BIN" "$SERIAL"
   else
     echo "  Android ${ANDROID_VERSION} snapshot restored in seconds!"
+    echo "  Applying 720x1600 display + max media volume (software renderer)..."
+    apply_runtime_tuning "$ADB_BIN" "$SERIAL"
   fi
 
   if { [ "${SAVE_SNAPSHOT:-1}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; } && [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then

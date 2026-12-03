@@ -28,6 +28,11 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
   if (!Ctx) return null;
 
   const ctx = new Ctx({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+  // Android app audio is mastered low; a software emulator + 64 kbps Opus makes it
+  // quieter still, so lift it ~5 dB before it reaches the speakers.
+  const gain = ctx.createGain();
+  gain.gain.value = 1.8;
+  gain.connect(ctx.destination);
   let nextTime = 0;
   let stopped = false;
 
@@ -37,7 +42,7 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
     if (nextTime > now + 0.35) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(ctx.destination);
+    source.connect(gain);
     if (nextTime < now + 0.015) nextTime = now + 0.045;
     source.start(nextTime);
     nextTime += buffer.duration;
