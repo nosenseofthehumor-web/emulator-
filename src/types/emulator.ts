@@ -64,6 +64,7 @@ export interface ApkMetadata {
 export type AppProcessState = 'stopped' | 'active' | 'hibernated';
 
 export type BuiltInAppId =
+  | 'playstore'
   | 'files'
   | 'gallery'
   | 'media'
@@ -108,28 +109,28 @@ export interface TransferNotice {
 export const DEVICE_PROFILES: DeviceProfile[] = [
   {
     id: 'pixel-go',
-    name: 'Pixel Go (Low-RAM)',
-    androidVersion: 'Android 14 Go',
+    name: 'Pixel Go (Turbo)',
+    androidVersion: 'Android 16 Go',
     resolutionLabel: '720 × 1560',
     width: 344,
     height: 700,
-    ramCapDefaultMb: 512,
-    dpi: 320,
+    ramCapDefaultMb: 1024,
+    dpi: 300,
   },
   {
     id: 'pixel-8a',
-    name: 'Pixel Compact',
-    androidVersion: 'Android 15',
+    name: 'Pixel 9a',
+    androidVersion: 'Android 16',
     resolutionLabel: '1080 × 2400',
     width: 376,
     height: 744,
-    ramCapDefaultMb: 1024,
+    ramCapDefaultMb: 2048,
     dpi: 420,
   },
   {
     id: 'tablet-lite',
-    name: 'Android Tab Lite',
-    androidVersion: 'Android 14L',
+    name: 'Pixel Tablet',
+    androidVersion: 'Android 16',
     resolutionLabel: '1600 × 1000',
     width: 660,
     height: 450,

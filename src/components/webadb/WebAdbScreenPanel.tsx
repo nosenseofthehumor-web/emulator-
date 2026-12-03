@@ -24,10 +24,13 @@ import {
   Power,
   RefreshCw,
   Send,
+  ShoppingBag,
   Square,
   Usb,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
+import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
   isScrcpyWebCodecsSupported,
   type ScrcpyPreset,
@@ -40,13 +43,14 @@ import {
   DEFAULT_CLOUD_ADB_URL,
   drawFramebufferToCanvas,
   isWebUsbSupported,
+  openGooglePlayStore,
   sendDeviceKey,
   sendDeviceSwipe,
   sendDeviceTap,
   sendDeviceText,
 } from '../../utils/webAdb';
 
-type StreamMode = 'scrcpy-fast' | 'scrcpy-hd' | 'fb-5' | 'fb-12' | 'paused';
+type StreamMode = 'scrcpy-turbo' | 'scrcpy-fast' | 'scrcpy-hd' | 'fb-5' | 'fb-12' | 'paused';
 
 interface WebAdbScreenPanelProps {
   adb: Adb | null;
@@ -54,6 +58,13 @@ interface WebAdbScreenPanelProps {
   connecting: boolean;
   connectStep: string;
   connectError: string | null;
+  codespaceState?: string | null;
+  cloudBackendMode: CloudBackendMode;
+  onChangeCloudBackendMode: (mode: CloudBackendMode) => void;
+  autoStopPolicy: AutoStopPolicy;
+  onChangeAutoStopPolicy: (policy: AutoStopPolicy) => void;
+  onStopCloud?: () => void;
+  stoppingCloud?: boolean;
   wholeScreen: boolean;
   onToggleWholeScreen: () => void;
   onOpenDrawer?: () => void;
@@ -70,6 +81,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   connecting,
   connectStep,
   connectError,
+  codespaceState,
+  cloudBackendMode,
+  onChangeCloudBackendMode,
+  autoStopPolicy,
+  onChangeAutoStopPolicy,
+  onStopCloud,
+  stoppingCloud,
   wholeScreen,
   onToggleWholeScreen,
   onOpenDrawer,
@@ -123,12 +141,24 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       return '';
     }
   });
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('droidpocket_ws_url');
+      if (saved && saved.trim() && !wsUrl.trim()) {
+        setWsUrl(saved.trim());
+      }
+    } catch {
+      // Ignore
+    }
+  }, [codespaceState, wsUrl]);
+
   const [streamMode, setStreamMode] = useState<StreamMode>(() =>
-    isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
+    isScrcpyWebCodecsSupported() ? 'scrcpy-turbo' : 'fb-5'
   );
   const [lastActiveMode, setLastActiveMode] = useState<Exclude<StreamMode, 'paused'>>(() =>
-    isScrcpyWebCodecsSupported() ? 'scrcpy-fast' : 'fb-5'
+    isScrcpyWebCodecsSupported() ? 'scrcpy-turbo' : 'fb-5'
   );
+  const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
   const [launcherOpen, setLauncherOpen] = useState(false);
@@ -143,7 +173,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   });
 
   const webUsbOk = isWebUsbSupported();
-  const isScrcpyMode = streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd';
+  const isScrcpyMode =
+    streamMode === 'scrcpy-turbo' || streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd';
 
   const enqueueControl = useCallback((fn: () => Promise<void>) => {
     controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
@@ -175,15 +206,44 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!adb || streamMode === 'paused') return;
 
-    if (streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd') {
+    if (
+      streamMode === 'scrcpy-turbo' ||
+      streamMode === 'scrcpy-fast' ||
+      streamMode === 'scrcpy-hd'
+    ) {
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
-      const basePreset: ScrcpyPreset = streamMode === 'scrcpy-hd' ? 'hd' : 'fast';
-      const attempts: Array<{ preset: ScrcpyPreset; audio: boolean; label: string }> = [
-        { preset: basePreset, audio: true, label: 'full' },
-        { preset: basePreset, audio: false, label: 'no audio' },
-        { preset: 'safe', audio: false, label: 'compatibility' },
+      const basePreset: ScrcpyPreset =
+        streamMode === 'scrcpy-hd'
+          ? 'hd'
+          : streamMode === 'scrcpy-fast'
+            ? 'fast'
+            : 'turbo';
+      const attempts: Array<{
+        preset: ScrcpyPreset;
+        audio: boolean;
+        lowLatencyCodecOpts: boolean;
+        label: string;
+      }> = [
+        {
+          preset: basePreset,
+          audio: audioEnabled,
+          lowLatencyCodecOpts: true,
+          label: 'low-latency',
+        },
+        {
+          preset: basePreset,
+          audio: false,
+          lowLatencyCodecOpts: false,
+          label: 'standard H.264',
+        },
+        {
+          preset: 'safe',
+          audio: false,
+          lowLatencyCodecOpts: false,
+          label: 'compatibility',
+        },
       ];
 
       const shortError = (err: unknown) =>
@@ -192,7 +252,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const fallBackToCapture = (reason: string) => {
         if (cancelled) return;
         setStreamNote(
-          `Fast touch stream failed (${reason || 'unknown error'}). Using slow screenshot mode, where taps are delayed.`
+          `Fast touch stream failed (${reason || 'unknown error'}). Using screenshot fallback.`
         );
         setStreamMode('fb-5');
         setLastActiveMode('fb-5');
@@ -210,6 +270,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               canvas,
               preset: attempt.preset,
               audio: attempt.audio,
+              lowLatencyCodecOpts: attempt.lowLatencyCodecOpts,
               onResize: (w, h) => {
                 if (!cancelled) setFrameSize({ w, h });
               },
@@ -261,7 +322,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [adb, streamMode, captureFrame]);
+  }, [adb, audioEnabled, streamMode, captureFrame]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -752,6 +813,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               {isScrcpyWebCodecsSupported() && (
                 <>
+                  <option value="scrcpy-turbo">60 FPS · Turbo</option>
                   <option value="scrcpy-fast">60 FPS · Smooth</option>
                   <option value="scrcpy-hd">60 FPS · HD</option>
                 </>
@@ -760,6 +822,42 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               <option value="fb-5">Capture · 5 FPS</option>
               <option value="paused">Paused</option>
             </select>
+
+            {isScrcpyMode && (
+              <button
+                type="button"
+                onClick={() => setAudioEnabled((a) => !a)}
+                title={audioEnabled ? 'Mute phone audio (saves bandwidth)' : 'Unmute phone audio (Opus)'}
+                aria-label={audioEnabled ? 'Mute phone audio' : 'Unmute phone audio'}
+                className={`p-1.5 rounded-lg border ${
+                  audioEnabled
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : wholeScreen
+                      ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+            )}
+
+            {wholeScreen && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!adb) return;
+                  void openGooglePlayStore(adb).catch((err) => {
+                    setStreamNote(err instanceof Error ? err.message : String(err));
+                  });
+                }}
+                title="Open Google Play Store"
+                aria-label="Open Google Play Store"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Play
+              </button>
+            )}
 
             {wholeScreen && onRequestApkInstall && (
               <button
@@ -886,6 +984,22 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               Disconnect
             </button>
+
+            {deviceInfo?.transportKind === 'cloud' && onStopCloud && (
+              <button
+                type="button"
+                disabled={stoppingCloud}
+                onClick={onStopCloud}
+                title="Disconnect and stop Codespace now"
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium text-amber-500 border disabled:opacity-50 ${
+                  wholeScreen
+                    ? 'bg-slate-900 border-slate-700 hover:bg-amber-950/50'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                }`}
+              >
+                {stoppingCloud ? 'Stopping…' : 'Stop Cloud'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -966,33 +1080,36 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 </div>
 
                 {connectMethod === 'cloud' ? (
-                  <div className="space-y-2 pt-2">
-                    <label
-                      htmlFor="cloud-ws-url"
-                      className="block text-xs font-medium text-slate-300"
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="cloud-backend-mode"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Cloud Engine
+                      </label>
+                      {codespaceState && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-900 border border-slate-800 text-emerald-400">
+                          {codespaceState}
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      id="cloud-backend-mode"
+                      value={cloudBackendMode}
+                      onChange={(e) => onChangeCloudBackendMode(e.target.value as CloudBackendMode)}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:border-emerald-500"
                     >
-                      Bridge URL
-                    </label>
-                    <input
-                      id="cloud-ws-url"
-                      type="text"
-                      value={wsUrl}
-                      onChange={(e) => {
-                        setWsUrl(e.target.value);
-                        try {
-                          localStorage.setItem('droidpocket_ws_url', e.target.value);
-                        } catch {
-                          // Ignore
-                        }
-                      }}
-                      placeholder="https://...-7860.app.github.dev"
-                      className="w-full px-3 py-2.5 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
-                    />
+                      <option value="auto">Auto (Codespace or GitHub Actions)</option>
+                      <option value="actions">GitHub Actions (Free 4-Core KVM · No Codespace)</option>
+                      <option value="codespaces">GitHub Codespaces</option>
+                    </select>
+
                     <label
                       htmlFor="cloud-wake-key"
-                      className="block text-xs font-medium text-slate-300 pt-1"
+                      className="block text-xs font-medium text-slate-300 pt-0.5"
                     >
-                      Wake key (optional: starts your Codespace automatically)
+                      Wake / Auto-Stop Key (starts on open &amp; stops on close)
                     </label>
                     <input
                       id="cloud-wake-key"
@@ -1008,8 +1125,47 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                       }}
                       placeholder="WAKE_SECRET from Vercel"
                       autoComplete="off"
-                      className="w-full px-3 py-2.5 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
                     />
+
+                    <label
+                      htmlFor="cloud-ws-url"
+                      className="block text-xs font-medium text-slate-300 pt-0.5"
+                    >
+                      Bridge URL (auto-filled for Actions/Codespaces, or paste Oracle/PC URL)
+                    </label>
+                    <input
+                      id="cloud-ws-url"
+                      type="text"
+                      value={wsUrl}
+                      onChange={(e) => {
+                        setWsUrl(e.target.value);
+                        try {
+                          localStorage.setItem('droidpocket_ws_url', e.target.value);
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      placeholder="Auto-filled on start, or paste https://.../?token=..."
+                      className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-900 border border-slate-800 text-slate-100 placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                    />
+
+                    <label
+                      htmlFor="cloud-autostop-policy"
+                      className="block text-xs font-medium text-slate-300 pt-0.5"
+                    >
+                      When Vercel Website Closes
+                    </label>
+                    <select
+                      id="cloud-autostop-policy"
+                      value={autoStopPolicy}
+                      onChange={(e) => onChangeAutoStopPolicy(e.target.value as AutoStopPolicy)}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:border-emerald-500"
+                    >
+                      <option value="smart">Auto-Stop VM (45s grace · reload-safe)</option>
+                      <option value="instant">Auto-Stop VM Immediately on Close</option>
+                      <option value="manual">Keep Running (24/7 Oracle / Manual)</option>
+                    </select>
                   </div>
                 ) : (
                   <div className="pt-2 text-xs text-slate-400">
@@ -1030,17 +1186,30 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 pb-1">
+              <div className="pt-3 pb-1 flex items-center gap-2">
                 {connectMethod === 'cloud' ? (
-                  <button
-                    type="button"
-                    disabled={connecting || !wsUrl.trim()}
-                    onClick={() => onConnectWs(wsUrl)}
-                    className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Cloud className="w-4 h-4" />
-                    {connecting ? 'Connecting...' : 'Connect'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={connecting || (!wsUrl.trim() && !wakeKey.trim())}
+                      onClick={() => onConnectWs(wsUrl)}
+                      className="flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                    >
+                      <Cloud className="w-4 h-4" />
+                      {connecting ? 'Waking / Connecting...' : 'Start & Connect'}
+                    </button>
+                    {onStopCloud && wakeKey.trim() && (
+                      <button
+                        type="button"
+                        disabled={stoppingCloud}
+                        onClick={onStopCloud}
+                        title="Stop Codespace now"
+                        className="py-2.5 px-3 rounded-xl text-xs font-medium border border-slate-800 bg-slate-900 text-amber-400 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {stoppingCloud ? 'Stopping…' : 'Stop'}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -1113,8 +1282,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                         type="button"
                         onClick={() => {
                           setStreamNote('');
-                          setStreamMode('scrcpy-fast');
-                          setLastActiveMode('scrcpy-fast');
+                          setStreamMode('scrcpy-turbo');
+                          setLastActiveMode('scrcpy-turbo');
                         }}
                         className="shrink-0 px-2 py-1 rounded-md bg-emerald-600 text-white font-medium hover:bg-emerald-700"
                       >
@@ -1173,7 +1342,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               )}
 
               {/* Slim Hardware Navigation Bar */}
-              <div className="h-9 px-4 bg-slate-950 text-slate-300 border-t border-slate-900 flex items-center justify-center gap-6 shrink-0">
+              <div className="h-9 px-4 bg-slate-950 text-slate-300 border-t border-slate-900 flex items-center justify-center gap-5 shrink-0">
                 <button
                   type="button"
                   onClick={() => void handleKey(4)}
@@ -1191,6 +1360,20 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   className="p-1.5 rounded-lg hover:bg-slate-800"
                 >
                   <Circle className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!adb) return;
+                    void openGooglePlayStore(adb).catch((err) => {
+                      setStreamNote(err instanceof Error ? err.message : String(err));
+                    });
+                  }}
+                  title="Open Google Play Store"
+                  aria-label="Open Google Play Store"
+                  className="p-1.5 rounded-lg text-emerald-400 hover:bg-slate-800"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"

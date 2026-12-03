@@ -55,10 +55,7 @@ export interface RemoteFileEntry {
   mtime: number;
 }
 
-export const DEFAULT_CLOUD_ADB_URL = (
-  import.meta.env.VITE_CLOUD_ADB_URL ||
-  'https://curly-rotary-phone-jrgxp66999w3pgr4-7860.app.github.dev'
-).trim();
+export const DEFAULT_CLOUD_ADB_URL = (import.meta.env.VITE_CLOUD_ADB_URL || '').trim();
 
 export function isWebUsbSupported(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator && Boolean(AdbDaemonWebUsbDeviceManager.BROWSER);
@@ -180,14 +177,24 @@ export function normalizeWsUrl(raw: string): string {
 
 export async function connectRemoteWsAdb(
   rawUrl: string,
-  onStep?: (step: string) => void
+  onStep?: (step: string) => void,
+  stopWebhookUrl?: string
 ): Promise<{ adb: Adb; info: ConnectedDeviceInfo }> {
-  const wsUrl = normalizeWsUrl(rawUrl);
+  let wsUrl = normalizeWsUrl(rawUrl);
   if (!wsUrl) {
     throw new Error('Enter a valid WebSocket bridge URL (e.g. wss://...-7860.app.github.dev).');
   }
+  if (stopWebhookUrl) {
+    try {
+      const parsed = new URL(wsUrl);
+      parsed.searchParams.set('stop_hook', stopWebhookUrl);
+      wsUrl = parsed.toString();
+    } catch {
+      // Ignore malformed URL
+    }
+  }
 
-  onStep?.(`Connecting to ${wsUrl}...`);
+  onStep?.(`Connecting to ${wsUrl.split('?')[0]}...`);
   const socket = new WebSocket(wsUrl);
   socket.binaryType = 'arraybuffer';
 
@@ -685,3 +692,44 @@ export async function uninstallPackageOnDevice(adb: Adb, packageName: string): P
   const pm = new PackageManager(adb);
   await pm.uninstall(packageName);
 }
+
+/** Opens Google Play Store directly (optionally jumping to a search query or package ID). */
+export async function openGooglePlayStore(adb: Adb, searchOrPkg?: string): Promise<void> {
+  const installed = await isPackageInstalled(adb, 'com.android.vending');
+  if (!installed) {
+    throw new Error(
+      'Google Play Store (com.android.vending) is not installed on this image. Run start.sh with USE_PLAYSTORE=1 (default).'
+    );
+  }
+  const q = (searchOrPkg || '').trim();
+  if (q) {
+    const uri = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(q)
+      ? `market://details?id=${encodeURIComponent(q)}`
+      : `market://search?q=${encodeURIComponent(q)}`;
+    await runAdbShell(adb, `am start -a android.intent.action.VIEW -d '${uri}' com.android.vending`);
+    return;
+  }
+  await launchApp(adb, {
+    packageName: 'com.android.vending',
+    component: 'com.android.vending/com.android.vending.AssetBrowserActivity',
+  });
+}
+
+/** Applies zero-animation & performance flags on a connected Android device/emulator. */
+export async function applyFastDeviceBoost(adb: Adb): Promise<void> {
+  await runAdbShell(
+    adb,
+    'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true'
+  );
+}
+
+/** Reads the Google Services Framework (GSF) Android ID for Play Protect registration on custom Redroid images. */
+export async function readDeviceGsfId(adb: Adb): Promise<string | null> {
+  const out = await runAdbShell(
+    adb,
+    `su 0 sqlite3 /data/data/com.google.android.gsf/databases/gservices.db "select value from main where name='android_id';" 2>/dev/null || sqlite3 /data/data/com.google.android.gsf/databases/gservices.db "select value from main where name='android_id';" 2>/dev/null`
+  ).catch(() => '');
+  const match = out.match(/\b\d{15,22}\b/);
+  return match ? match[0] : null;
+}
+

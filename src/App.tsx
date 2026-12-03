@@ -32,6 +32,19 @@ import {
   updateVirtualFileText,
 } from './utils/virtualFs';
 import {
+  type AutoStopPolicy,
+  buildStopWebhookUrl,
+  callCodespaceApi,
+  type CloudBackendMode,
+  loadAutoStopPolicy,
+  loadCloudBackendMode,
+  mountTabLifecycleTracker,
+  saveAutoStopPolicy,
+  saveCloudBackendMode,
+  sendCodespaceStopBeacon,
+  syncBridgeLifecycle,
+} from './utils/codespaceLifecycle';
+import {
   type ConnectedDeviceInfo,
   connectRemoteWsAdb,
   connectWebAdbDevice,
@@ -89,9 +102,44 @@ export default function App() {
   const [adbConnecting, setAdbConnecting] = useState(false);
   const [adbStep, setAdbStep] = useState('');
   const [adbError, setAdbError] = useState<string | null>(null);
+  const [codespaceState, setCodespaceState] = useState<string | null>(null);
+  const [stoppingCloud, setStoppingCloud] = useState(false);
+  const [autoStopPolicy, setAutoStopPolicy] = useState<AutoStopPolicy>(loadAutoStopPolicy);
+  const [cloudBackendMode, setCloudBackendMode] = useState<CloudBackendMode>(loadCloudBackendMode);
   const [adbRefreshTick, setAdbRefreshTick] = useState(0);
   const [wholeScreen, setWholeScreen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const adbRef = useRef<Adb | null>(null);
+  const autoStopPolicyRef = useRef<AutoStopPolicy>(autoStopPolicy);
+  const cloudBackendModeRef = useRef<CloudBackendMode>(cloudBackendMode);
+  const cloudSessionActiveRef = useRef(false);
+  const connectAbortRef = useRef(false);
+
+  useEffect(() => {
+    adbRef.current = adb;
+  }, [adb]);
+
+  useEffect(() => {
+    cloudBackendModeRef.current = cloudBackendMode;
+    saveCloudBackendMode(cloudBackendMode);
+  }, [cloudBackendMode]);
+
+  useEffect(() => {
+    autoStopPolicyRef.current = autoStopPolicy;
+    saveAutoStopPolicy(autoStopPolicy);
+    let savedWs = '';
+    let savedKey = '';
+    try {
+      savedWs = localStorage.getItem('droidpocket_ws_url') || '';
+      savedKey = localStorage.getItem('droidpocket_wake_key') || '';
+    } catch {
+      // Ignore
+    }
+    if (adb && savedWs) {
+      void syncBridgeLifecycle(savedWs, savedKey, autoStopPolicy);
+    }
+  }, [adb, autoStopPolicy]);
 
   // Use the full screen automatically when a device connects (desktop/laptop only)
   useEffect(() => {
@@ -209,22 +257,48 @@ export default function App() {
 
   const handleConnectWs = useCallback(
     async (wsUrl: string) => {
-      const trimmed = wsUrl.trim();
+      connectAbortRef.current = false;
+      let targetUrl = wsUrl.trim();
+      if (targetUrl) {
+        try {
+          localStorage.setItem('droidpocket_ws_url', targetUrl);
+        } catch {
+          // Ignore
+        }
+      }
+
+      let wakeKey = '';
       try {
-        localStorage.setItem('droidpocket_ws_url', trimmed);
+        wakeKey = (localStorage.getItem('droidpocket_wake_key') || '').trim();
       } catch {
         // Ignore
       }
+
       setAdbConnecting(true);
       setAdbError(null);
-      setAdbStep('Connecting...');
+      setAdbStep('Checking cloud emulator status...');
 
-      const onConnected = (result: Awaited<ReturnType<typeof connectRemoteWsAdb>>) => {
+      const backend = cloudBackendModeRef.current;
+      const stopHook =
+        autoStopPolicyRef.current !== 'manual'
+          ? buildStopWebhookUrl(wakeKey, backend)
+          : '';
+
+      const onConnected = (
+        result: Awaited<ReturnType<typeof connectRemoteWsAdb>>,
+        connectedUrl: string
+      ) => {
+        cloudSessionActiveRef.current = true;
+        setCodespaceState('Available');
         setAdb(result.adb);
         setDeviceInfo(result.info);
         setRuntimeMode('webadb');
         setNavSection('emulator');
         setWholeScreen(true);
+        void syncBridgeLifecycle(connectedUrl, wakeKey, autoStopPolicyRef.current, {
+          action: 'cancel-stop',
+          backend,
+        });
         showNotice(
           `Connected ${result.info.model}`,
           `Android ${result.info.androidVersion}`,
@@ -239,61 +313,132 @@ export default function App() {
       };
 
       try {
-        onConnected(await connectRemoteWsAdb(trimmed, (step) => setAdbStep(step)));
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to connect to WebSocket bridge.';
-
-        // Optional: if a wake key is saved, start the Codespace for the user and keep retrying.
-        let wakeKey = '';
-        try {
-          wakeKey = (localStorage.getItem('droidpocket_wake_key') || '').trim();
-        } catch {
-          // Ignore
-        }
-        if (!wakeKey) {
-          setAdbError(msg);
-          return;
-        }
-
-        try {
-          setAdbStep('Starting your cloud emulator...');
-          const res = await fetch(`/api/wake?key=${encodeURIComponent(wakeKey)}`, { cache: 'no-store' });
-          if (!res.ok) {
-            const body = (await res.text().catch(() => '')).slice(0, 200);
-            setAdbError(
-              res.status === 401
-                ? 'Wake key was rejected. Check it matches WAKE_SECRET in Vercel.'
-                : `Could not start the Codespace (${res.status}). ${body}`
-            );
-            return;
+        // 1) Query Vercel Cloud lifecycle status first (~200ms) so stopped Codespaces or GitHub Actions
+        //    runners start immediately without waiting 10s on a closed WebSocket!
+        let lifecycleConfigured = false;
+        let currentCsState = '';
+        let resolvedBackend: 'actions' | 'codespaces' | undefined;
+        const statusRes = await callCodespaceApi('status', wakeKey, backend).catch(() => null);
+        if (statusRes && statusRes.data.ok) {
+          lifecycleConfigured = true;
+          cloudSessionActiveRef.current = true;
+          currentCsState = statusRes.data.state || '';
+          resolvedBackend = statusRes.data.backend;
+          setCodespaceState(
+            resolvedBackend === 'actions'
+              ? `Actions · ${currentCsState || 'Idle'}`
+              : currentCsState || null
+          );
+          if (
+            statusRes.data.defaultBridgeUrl &&
+            (!targetUrl || resolvedBackend === 'actions')
+          ) {
+            targetUrl = statusRes.data.defaultBridgeUrl;
+            try {
+              localStorage.setItem('droidpocket_ws_url', targetUrl);
+            } catch {
+              // Ignore
+            }
           }
-        } catch {
-          setAdbError(msg);
+        } else if (statusRes?.httpStatus === 401 && wakeKey) {
+          setAdbError('Wake key was rejected. Check that it matches WAKE_SECRET in Vercel.');
           return;
         }
 
-        // A cold start (Codespace wake + Android boot) can take 5-10 minutes, so wait up to 15.
-        let lastError = msg;
+        // 2) If already Available (or external direct bridge like Oracle 24/7 / Local PC), connect immediately
+        let initialConnectErr = '';
+        if (targetUrl && (!lifecycleConfigured || currentCsState === 'Available')) {
+          try {
+            const res = await connectRemoteWsAdb(targetUrl, (step) => setAdbStep(step), stopHook);
+            onConnected(res, targetUrl);
+            return;
+          } catch (err) {
+            initialConnectErr = err instanceof Error ? err.message : String(err);
+            if (!lifecycleConfigured && !wakeKey) {
+              setAdbError(initialConnectErr);
+              return;
+            }
+          }
+        }
+
+        if (!lifecycleConfigured && !wakeKey) {
+          setAdbError(
+            initialConnectErr ||
+              'Enter your Wake Key (for auto-starting GitHub Actions / Codespaces) or paste a Bridge URL.'
+          );
+          return;
+        }
+
+        // 3) Auto-start GitHub Actions Android 16 runner or GitHub Codespace
+        cloudSessionActiveRef.current = true;
+        setAdbStep('Auto-starting your free cloud Android 16 VM...');
         const startedAt = Date.now();
-        const deadline = startedAt + 15 * 60_000;
-        while (Date.now() < deadline) {
+        const deadline = startedAt + 12 * 60_000;
+        let needsStartCall = currentCsState !== 'Available';
+
+        while (Date.now() < deadline && !connectAbortRef.current) {
+          const pollAction = needsStartCall ? 'start' : 'status';
+          const wakeRes = await callCodespaceApi(pollAction, wakeKey, backend).catch(() => null);
+          if (wakeRes) {
+            if (!wakeRes.data.ok) {
+              setAdbError(
+                wakeRes.httpStatus === 401
+                  ? 'Wake key was rejected. Check that it matches WAKE_SECRET in Vercel.'
+                  : wakeRes.data.message || `Could not start cloud VM (${wakeRes.httpStatus}).`
+              );
+              return;
+            }
+            currentCsState = wakeRes.data.state || 'Starting';
+            resolvedBackend = wakeRes.data.backend || resolvedBackend;
+            setCodespaceState(
+              resolvedBackend === 'actions'
+                ? `Actions · ${currentCsState}`
+                : currentCsState
+            );
+            if (
+              wakeRes.data.defaultBridgeUrl &&
+              (!targetUrl || resolvedBackend === 'actions')
+            ) {
+              targetUrl = wakeRes.data.defaultBridgeUrl;
+              try {
+                localStorage.setItem('droidpocket_ws_url', targetUrl);
+              } catch {
+                // Ignore
+              }
+            }
+            needsStartCall = currentCsState === 'ShuttingDown' || currentCsState === 'Shutdown';
+          }
+
+          const readyToProbeWs =
+            Boolean(targetUrl) &&
+            currentCsState !== 'ShuttingDown' &&
+            (resolvedBackend !== 'actions' || currentCsState === 'Available');
+
+          if (readyToProbeWs) {
+            try {
+              const res = await connectRemoteWsAdb(targetUrl, () => {}, stopHook);
+              onConnected(res, targetUrl);
+              return;
+            } catch (retryErr) {
+              initialConnectErr =
+                retryErr instanceof Error ? retryErr.message : String(retryErr);
+            }
+          }
+
           const secs = Math.round((Date.now() - startedAt) / 1000);
           const mm = Math.floor(secs / 60);
           const ss = String(secs % 60).padStart(2, '0');
-          setAdbStep(`Waiting for the emulator to boot... ${mm}:${ss} (a cold start can take up to ~10 min)`);
-          await new Promise((r) => setTimeout(r, 10_000));
-          try {
-            onConnected(await connectRemoteWsAdb(trimmed, () => {}));
-            return;
-          } catch (retryErr) {
-            // Not ready yet; remember why so the final message is useful
-            lastError = retryErr instanceof Error ? retryErr.message : String(retryErr);
-          }
+          const label =
+            resolvedBackend === 'actions' ? 'GitHub Actions 4-Core KVM' : 'Codespace';
+          setAdbStep(`Booting Android 16 on ${label} (${currentCsState || 'Starting'})... ${mm}:${ss}`);
+          await new Promise((r) => setTimeout(r, 5_000));
         }
-        setAdbError(
-          `The emulator did not come up within 15 minutes. Last error: ${lastError} ` +
-            'Check /tmp/droidpocket-autostart.log and /tmp/droidpocket-start.log in the Codespace.'
-        );
+
+        if (!connectAbortRef.current) {
+          setAdbError(
+            `Cloud emulator did not come online in time. Last error: ${initialConnectErr || 'timeout'}.`
+          );
+        }
       } finally {
         setAdbConnecting(false);
         setAdbStep('');
@@ -302,21 +447,112 @@ export default function App() {
     [showNotice]
   );
 
+  // Auto-start when opening the Vercel website
   useEffect(() => {
     if (autoConnectRanRef.current) return;
     autoConnectRanRef.current = true;
     if (runtimeMode !== 'webadb' || navSection !== 'emulator') return;
-    let saved = DEFAULT_CLOUD_ADB_URL;
+    let savedUrl = DEFAULT_CLOUD_ADB_URL;
+    let savedWake = '';
     try {
       const s = localStorage.getItem('droidpocket_ws_url');
-      if (s && s.trim()) saved = s.trim();
+      if (s && s.trim()) savedUrl = s.trim();
+      savedWake = (localStorage.getItem('droidpocket_wake_key') || '').trim();
     } catch {
       // Ignore
     }
-    if (saved) {
-      void handleConnectWs(saved);
+    if (savedUrl || savedWake) {
+      void handleConnectWs(savedUrl);
+    } else {
+      // Probe if ALLOWED_ORIGIN passwordless lifecycle is configured on Vercel
+      void callCodespaceApi('status', '', cloudBackendModeRef.current)
+        .then((res) => {
+          if (res.data.ok) {
+            void handleConnectWs(res.data.defaultBridgeUrl || '');
+          }
+        })
+        .catch(() => {});
     }
   }, [handleConnectWs, navSection, runtimeMode]);
+
+  // Auto-stop when closing the last DroidPocket website tab
+  useEffect(() => {
+    return mountTabLifecycleTracker(() => {
+      const policy = autoStopPolicyRef.current;
+      const backend = cloudBackendModeRef.current;
+      if (policy === 'manual' || !cloudSessionActiveRef.current) return;
+      let wakeKey = '';
+      let savedWs = '';
+      try {
+        wakeKey = (localStorage.getItem('droidpocket_wake_key') || '').trim();
+        savedWs = (localStorage.getItem('droidpocket_ws_url') || '').trim();
+      } catch {
+        // Ignore
+      }
+      if (policy === 'instant' || !adbRef.current) {
+        if (savedWs) {
+          void syncBridgeLifecycle(savedWs, wakeKey, policy, {
+            action: 'stop-now',
+            backend,
+          });
+        }
+        sendCodespaceStopBeacon(wakeKey, backend);
+      } else if (savedWs) {
+        // Smart mode: bridge.mjs waits 45s (so browser reloads reconnect instantly) then stops cleanly
+        void syncBridgeLifecycle(savedWs, wakeKey, policy, {
+          action: 'client-closing',
+          graceSec: 45,
+          backend,
+        });
+      }
+    });
+  }, []);
+
+  const handleStopCloud = useCallback(async () => {
+    connectAbortRef.current = true;
+    setStoppingCloud(true);
+    const backend = cloudBackendModeRef.current;
+    let wakeKey = '';
+    let savedWs = '';
+    try {
+      wakeKey = (localStorage.getItem('droidpocket_wake_key') || '').trim();
+      savedWs = (localStorage.getItem('droidpocket_ws_url') || '').trim();
+    } catch {
+      // Ignore
+    }
+    try {
+      if (savedWs) {
+        void syncBridgeLifecycle(savedWs, wakeKey, autoStopPolicyRef.current, {
+          action: 'stop-now',
+          backend,
+        });
+      }
+      if (adb) {
+        await adb.close().catch(() => {});
+      }
+      setAdb(null);
+      setDeviceInfo(null);
+      setWholeScreen(false);
+      setDrawerOpen(false);
+      cloudSessionActiveRef.current = false;
+
+      const { data } = await callCodespaceApi('stop', wakeKey, backend);
+      setCodespaceState(data.state || 'ShuttingDown');
+      showNotice(
+        data.ok ? 'Stopping Cloud Emulator' : 'Disconnected',
+        data.message || 'Cloud shutdown requested.',
+        data.ok ? 'info' : 'error'
+      );
+    } catch (err) {
+      showNotice(
+        'Stop Request Failed',
+        err instanceof Error ? err.message : String(err),
+        'error'
+      );
+    } finally {
+      setStoppingCloud(false);
+    }
+  }, [adb, showNotice]);
 
   const handleDisconnectUsb = useCallback(async () => {
     if (adb) {
@@ -834,6 +1070,13 @@ export default function App() {
                 connecting={adbConnecting}
                 connectStep={adbStep}
                 connectError={adbError}
+                codespaceState={codespaceState}
+                cloudBackendMode={cloudBackendMode}
+                onChangeCloudBackendMode={setCloudBackendMode}
+                autoStopPolicy={autoStopPolicy}
+                onChangeAutoStopPolicy={setAutoStopPolicy}
+                onStopCloud={() => void handleStopCloud()}
+                stoppingCloud={stoppingCloud}
                 wholeScreen={wholeScreen}
                 onToggleWholeScreen={() => {
                   setWholeScreen((w) => !w);
@@ -931,6 +1174,14 @@ export default function App() {
                 onUninstallApp={handleUninstallApp}
                 onClearStorage={handleClearStorage}
                 onRequestUpload={() => fileInputRef.current?.click()}
+                onInstallSandboxApp={(app) => {
+                  setApps((prev) => {
+                    const withoutDup = prev.filter((a) => a.packageName !== app.packageName);
+                    return [...withoutDup, app];
+                  });
+                  setInspectedApkId(app.id);
+                  showNotice(`Installed ${app.name}`, `${app.packageName} · Android 16`, 'success');
+                }}
                 storageBytes={storageBytes}
               />
             </div>

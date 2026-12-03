@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Moon,
   Music,
+  Play,
   Power,
   RotateCw,
   Settings,
@@ -37,6 +38,7 @@ import { FilesApp } from './apps/FilesApp';
 import { GalleryApp } from './apps/GalleryApp';
 import { MediaPlayerApp } from './apps/MediaPlayerApp';
 import { NotesApp } from './apps/NotesApp';
+import { PlayStoreApp } from './apps/PlayStoreApp';
 import { SettingsApp } from './apps/SettingsApp';
 import { TerminalApp } from './apps/TerminalApp';
 
@@ -68,6 +70,7 @@ interface AndroidDeviceFrameProps {
   onUninstallApp: (appId: string) => void;
   onClearStorage: () => void;
   onRequestUpload: () => void;
+  onInstallSandboxApp?: (app: InstalledApp) => void;
   storageBytes: number;
 }
 
@@ -97,6 +100,7 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
   onUninstallApp,
   onClearStorage,
   onRequestUpload,
+  onInstallSandboxApp,
   storageBytes,
 }) => {
   const [screenAsleep, setScreenAsleep] = useState(false);
@@ -167,6 +171,8 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
   const renderBuiltInIcon = (builtInId?: BuiltInAppId) => {
     const cls = 'w-5 h-5 text-white';
     switch (builtInId) {
+      case 'playstore':
+        return <Play className={`${cls} fill-white`} />;
       case 'files':
         return <FolderOpen className={cls} />;
       case 'gallery':
@@ -201,6 +207,18 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
       return <ApkRuntimeView app={activeApp} dark={memorySettings.androidDarkMode} />;
     }
     switch (activeApp.builtInId) {
+      case 'playstore':
+        return (
+          <PlayStoreApp
+            dark={memorySettings.androidDarkMode}
+            apps={apps}
+            onInstallApp={(app) => {
+              onInstallSandboxApp?.(app);
+            }}
+            onOpenApp={(id) => onOpenApp(id)}
+            onRequestApkUpload={onRequestUpload}
+          />
+        );
       case 'files':
         return (
           <FilesApp

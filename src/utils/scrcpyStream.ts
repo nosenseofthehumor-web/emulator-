@@ -4,8 +4,13 @@ import { DefaultServerPath, type ScrcpyControlMessageWriter } from '@yume-chan/s
 import {
   BitmapVideoFrameRenderer,
   WebCodecsVideoDecoder,
+  WebGLVideoFrameRenderer,
 } from '@yume-chan/scrcpy-decoder-webcodecs';
-import { playScrcpyAudio, type ScrcpyAudioPlayer } from './scrcpyAudio';
+import {
+  isWebCodecsOpusSupported,
+  playScrcpyAudio,
+  type ScrcpyAudioPlayer,
+} from './scrcpyAudio';
 import {
   ReadableStream as AdbReadableStream,
   WritableStream as AdbWritableStream,
@@ -48,14 +53,16 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'fast' | 'hd' | 'safe';
+export type ScrcpyPreset = 'turbo' | 'fast' | 'hd' | 'safe';
 
 export interface StartScrcpyOptions {
   adb: Adb;
   canvas: HTMLCanvasElement;
   preset: ScrcpyPreset;
-  /** Forward phone audio to the browser (needs Android 11+). */
+  /** Forward phone audio to the browser (uses 64 kbps Opus when supported). */
   audio?: boolean;
+  /** Optional low-latency MediaFormat codec options. */
+  lowLatencyCodecOpts?: boolean;
   onResize: (width: number, height: number) => void;
   onError: (err: Error) => void;
 }
@@ -64,11 +71,33 @@ export function isScrcpyWebCodecsSupported(): boolean {
   return WebCodecsVideoDecoder.isSupported;
 }
 
-const PRESETS: Record<ScrcpyPreset, { maxSize: number; videoBitRate: number; maxFps: number }> = {
-  fast: { maxSize: 1024, videoBitRate: 4_000_000, maxFps: 60 },
-  hd: { maxSize: 0, videoBitRate: 8_000_000, maxFps: 60 },
-  // Lowest-risk settings, used as a last retry before falling back to slow screenshots.
-  safe: { maxSize: 720, videoBitRate: 2_000_000, maxFps: 30 },
+const PRESETS: Record<
+  ScrcpyPreset,
+  { maxSize: number; videoBitRate: number; maxFps: number; codecOpts?: string }
+> = {
+  // Ultra-fast preset tuned for cloud VMs (software H.264 encoder + zero B-frame latency)
+  turbo: {
+    maxSize: 720,
+    videoBitRate: 2_200_000,
+    maxFps: 60,
+    codecOpts: 'i-frame-interval=2,max-bframes=0',
+  },
+  fast: {
+    maxSize: 1024,
+    videoBitRate: 4_000_000,
+    maxFps: 60,
+    codecOpts: 'i-frame-interval=2',
+  },
+  hd: {
+    maxSize: 0,
+    videoBitRate: 8_000_000,
+    maxFps: 60,
+  },
+  safe: {
+    maxSize: 720,
+    videoBitRate: 1_800_000,
+    maxFps: 30,
+  },
 };
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -87,11 +116,23 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
+function createFastRenderer(canvas: HTMLCanvasElement) {
+  if (WebGLVideoFrameRenderer.isSupported) {
+    try {
+      return new WebGLVideoFrameRenderer(canvas, false);
+    } catch {
+      // Canvas may already hold a 2d/bitmap context; fall back to Bitmap renderer
+    }
+  }
+  return new BitmapVideoFrameRenderer(canvas);
+}
+
 export async function startScrcpySession({
   adb,
   canvas,
   preset,
   audio = false,
+  lowLatencyCodecOpts = true,
   onResize,
   onError,
 }: StartScrcpyOptions): Promise<ScrcpySession> {
@@ -103,10 +144,12 @@ export async function startScrcpySession({
   await AdbScrcpyClient.pushServer(adb, uint8ArrayToStream(serverBytes), DefaultServerPath);
 
   const cfg = PRESETS[preset];
+  const useOpus = audio && isWebCodecsOpusSupported();
   const options = new AdbScrcpyOptions3_3_3({
     video: true,
     audio,
-    audioCodec: 'raw',
+    audioCodec: useOpus ? 'opus' : 'raw',
+    ...(useOpus ? { audioBitRate: 64_000 } : {}),
     control: true,
     clipboardAutosync: false,
     tunnelForward: true,
@@ -114,14 +157,15 @@ export async function startScrcpySession({
     maxFps: cfg.maxFps,
     maxSize: cfg.maxSize,
     videoBitRate: cfg.videoBitRate,
+    ...(lowLatencyCodecOpts && cfg.codecOpts ? { videoCodecOptions: cfg.codecOpts } : {}),
     powerOn: true,
+    stayAwake: true,
     cleanup: true,
   });
 
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
   let decoder: WebCodecsVideoDecoder | undefined;
   let removeResizeListener: (() => void) | undefined;
-  // Keep the tail of the server log so a failure can say WHY, instead of silently degrading.
   let serverLog = '';
 
   try {
@@ -142,9 +186,9 @@ export async function startScrcpySession({
     const videoStream = await withTimeout(
       client.videoStream,
       15_000,
-      'Timed out waiting for the phone to start streaming video.'
+      'Timed out waiting for Android to start streaming video.'
     );
-    const renderer = new BitmapVideoFrameRenderer(canvas);
+    const renderer = createFastRenderer(canvas);
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer,
@@ -209,8 +253,7 @@ export async function startScrcpySession({
       },
     };
   } catch (err) {
-    // Give the server a moment to flush its log, then clean up whatever was half-started.
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 200));
     try {
       removeResizeListener?.();
       decoder?.dispose();
