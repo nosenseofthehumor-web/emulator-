@@ -8,6 +8,8 @@ export interface CodespaceStatusPayload {
   backend?: 'actions' | 'codespaces';
   /** Set when Vercel pins BACKEND_MODE and overrode the request. */
   backendOverride?: 'actions' | 'codespaces';
+  /** Live workflow step while booting, so the UI can show what is happening. */
+  progress?: { step: string; label: string; done: number; total: number };
   action?: string;
   state?: string;
   runId?: number;
