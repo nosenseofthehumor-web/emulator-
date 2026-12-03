@@ -41,7 +41,7 @@ jobs:
         run: |
           df -h / | tail -1
           T0=$SECONDS
-          sudo ionice -c 3 nice -n 19 rm -rf \
+          sudo nice -n 19 rm -rf \
             /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
           echo "reclaim took $((SECONDS-T0))s"
           df -h / | tail -1
@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v2
+          key: droidpocket-fastsnap-a36-v3
 
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
@@ -69,7 +69,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v2
+          key: droidpocket-fastsnap-a36-v3
 
       - name: Boot Android 16 from Snapshot (~6s) + Parallel HTTPS Tunnel
         env:

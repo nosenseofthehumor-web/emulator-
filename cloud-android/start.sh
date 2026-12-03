@@ -261,10 +261,25 @@ EOF
 
   EMU_LOG="$SDK_BASE/logs/emulator.log"
   : > "$EMU_LOG"
-  mkdir -p "$HOME/.android"
-  if [ ! -f "$HOME/.android/adbkey" ]; then
-    "$ADB_BIN" keygen "$HOME/.android/adbkey" >/dev/null 2>&1 || true
+  # CRITICAL for Quickboot: the host adb key must be the SAME key that was
+  # authorized inside the sealed snapshot. Keep it inside the cached SDK base
+  # (instead of the ephemeral $HOME/.android) and symlink $HOME/.android to it,
+  # otherwise every run generates a fresh key and the restored guest shows
+  # "emulator-5554 unauthorized" forever.
+  ADB_KEY_HOME="$SDK_BASE/android_home"
+  mkdir -p "$ADB_KEY_HOME"
+  if [ ! -L "$HOME/.android" ]; then
+    if [ -d "$HOME/.android" ] && [ ! -f "$ADB_KEY_HOME/adbkey" ]; then
+      cp -f "$HOME/.android/adbkey" "$ADB_KEY_HOME/adbkey" 2>/dev/null || true
+      cp -f "$HOME/.android/adbkey.pub" "$ADB_KEY_HOME/adbkey.pub" 2>/dev/null || true
+    fi
+    rm -rf "$HOME/.android"
+    ln -sfn "$ADB_KEY_HOME" "$HOME/.android"
   fi
+  if [ ! -f "$ADB_KEY_HOME/adbkey" ]; then
+    "$ADB_BIN" keygen "$ADB_KEY_HOME/adbkey" >/dev/null 2>&1 || true
+  fi
+  export ADB_VENDOR_KEYS="$ADB_KEY_HOME/adbkey"
   "$ADB_BIN" start-server >/dev/null 2>&1 || true
 
   launch_emu() {
