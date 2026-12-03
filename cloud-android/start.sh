@@ -5,7 +5,7 @@
 #   - GitHub Codespaces (KVM native -> Android 16 API 36 + Official Certified Google Play Store)
 #   - Oracle Cloud Always-Free ARM64 / Linux Binder hosts (Redroid Android 16 + MindTheGapps Play Store)
 #   - DevPod, WSL2, or any Linux KVM host
-set -euo pipefail
+set -Eeuo pipefail
 trap 'rc=$?; if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$rc" -ne 0 ]; then echo "::error title=droidpocket-line::start.sh failed at line $LINENO (exit $rc): $BASH_COMMAND"; fi' ERR
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -116,11 +116,14 @@ start_kvm_android16() {
   fi
   mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_AVD_HOME" "$SDK_BASE/logs" "$SDK_BASE/bin"
 
-  if [ -x /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager ] && [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-    ln -sf /usr/local/lib/android/sdk/cmdline-tools/latest "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-  fi
   SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
   AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+  ensure_cmdline_tools() {
+    if [ ! -x "$SDKMANAGER" ] && [ -x /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager ]; then
+      rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+      cp -R /usr/local/lib/android/sdk/cmdline-tools/latest "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+    fi
+  }
 
   INSTALLED_IMG=$(find "$ANDROID_SDK_ROOT/system-images" -maxdepth 4 -name "system.img" 2>/dev/null | grep "android-${ANDROID_API}" | sort -r | head -n1 || true)
   if [ -n "$INSTALLED_IMG" ]; then
@@ -128,10 +131,12 @@ start_kvm_android16() {
     echo "  Found cached Android ${ANDROID_VERSION} system image: $SYS_PKG"
     if [ ! -f "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" ]; then
       echo "  Ensuring latest Android ${ANDROID_VERSION}-compatible emulator & platform-tools..."
+      ensure_cmdline_tools
       (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
       (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator"
     fi
   else
+    ensure_cmdline_tools
     if [ ! -x "$SDKMANAGER" ]; then
       echo "  Downloading lightweight official Google Android Command-Line Tools..."
       TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
@@ -200,17 +205,22 @@ start_kvm_android16() {
   fi
   EMU_CORES="${EMU_CORES:-$HOST_CORES}"
 
+  SNAP_NAME="droidpocket_fastboot"
+  SNAP_DIR="$AVD_DIR/snapshots/$SNAP_NAME"
+
   if [ ! -f "$CFG" ]; then
     echo "  Creating Pixel / Android ${ANDROID_VERSION} AVD ($SYS_PKG)..."
+    ensure_cmdline_tools
     echo "no" | "$AVDMANAGER" create avd --force -n "$AVD_NAME" --package "$SYS_PKG" --device "pixel_7" --sdcard "512M" 2>/dev/null || \
       echo "no" | "$AVDMANAGER" create avd --force -n "$AVD_NAME" --package "$SYS_PKG" --sdcard "512M"
   fi
 
-  # Tune AVD hardware profile for maximum KVM speed + Google Play compatibility
-  sed -i '/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.cpu\.ncore=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^PlayStore\.enabled=/d; /^showDeviceFrame=/d' "$CFG"
-  PLAY_FLAG="false"
-  echo "$SYS_PKG" | grep -q "playstore" && PLAY_FLAG="true"
-  cat >> "$CFG" <<EOF
+  # Tune AVD hardware profile on cold boot; keep config.ini untouched on snapshot restore so QEMU snapshot hash matches
+  if [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ] || [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] || [ ! -d "$SNAP_DIR" ]; then
+    sed -i '/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.cpu\.ncore=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^PlayStore\.enabled=/d; /^showDeviceFrame=/d' "$CFG"
+    PLAY_FLAG="false"
+    echo "$SYS_PKG" | grep -q "playstore" && PLAY_FLAG="true"
+    cat >> "$CFG" <<EOF
 PlayStore.enabled=${PLAY_FLAG}
 hw.lcd.width=${EMU_WIDTH}
 hw.lcd.height=${EMU_HEIGHT}
@@ -221,12 +231,11 @@ hw.keyboard=yes
 disk.dataPartition.size=6144M
 showDeviceFrame=no
 EOF
+  fi
 
   # Clear stale locks left behind when a Codespace/VM stops mid-session
   find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
 
-  SNAP_NAME="droidpocket_fastboot"
-  SNAP_DIR="$AVD_DIR/snapshots/$SNAP_NAME"
   RESTORING_SNAP=0
   if [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ] && [ -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] && [ -d "$SNAP_DIR" ]; then
     echo "[2/3] Instant Fast-Boot: restoring settled Android ${ANDROID_VERSION} RAM snapshot (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
@@ -361,7 +370,7 @@ EOF
       sleep 1
     done
     find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
-    [ -L "$ANDROID_SDK_ROOT/cmdline-tools/latest" ] && rm -f "$ANDROID_SDK_ROOT/cmdline-tools/latest" || true
+    rm -rf "$ANDROID_SDK_ROOT/cmdline-tools" "$SDK_BASE/logs" 2>/dev/null || true
     "$ADB_BIN" kill-server >/dev/null 2>&1 || true
     echo "  Clean Quickboot snapshot sealed!"
     exit 0
