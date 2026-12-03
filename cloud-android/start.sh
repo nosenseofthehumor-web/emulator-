@@ -515,7 +515,7 @@ lr_spawn() {
 # Ensure & pre-start Cloudflare Quick Tunnel IN PARALLEL before Android boots (saves ~8-12s!)
 CACHED_CF="$HOME/.droidpocket-android/bin/cloudflared"
 mkdir -p "$HOME/.droidpocket-android/bin"
-if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; then
+if { [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; } && [ -z "${TS_DNS:-}" ]; then
   if ! command -v cloudflared >/dev/null 2>&1; then
     if [ -x "$CACHED_CF" ]; then
       sudo cp "$CACHED_CF" /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
@@ -551,8 +551,21 @@ else
   exit 1
 fi
 
+# A Tailscale Funnel hostname is permanent (same URL every run) and serves a
+# real certificate, so the HTTPS Vercel page can open wss:// to it directly.
+if [ -n "${TS_DNS:-}" ]; then
+  FULL_URL="https://${TS_DNS}/"
+  [ -n "${BRIDGE_TOKEN:-}" ] && FULL_URL="${FULL_URL}?token=${BRIDGE_TOKEN}"
+  echo "https://${TS_DNS}" > /tmp/droidpocket-tunnel-base.txt
+  echo "$FULL_URL" > /tmp/droidpocket-url.txt
+  echo "=================================================================="
+  echo " Permanent Tailscale Funnel URL: https://${TS_DNS}/"
+  echo " (same URL on every run - no random subdomain)"
+  echo "=================================================================="
+fi
+
 # Collect the already-started Cloudflare Quick Tunnel URL (with fallbacks)
-if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
+if [ "${USE_CLOUDFLARED:-0}" = "1" ] && [ ! -s /tmp/droidpocket-url.txt ]; then
   CF_URL=""
   for i in $(seq 1 90); do
     CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)

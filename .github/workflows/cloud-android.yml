@@ -27,9 +27,50 @@ jobs:
     name: Android 16 + Google Play (Instant Snapshot KVM)
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    env:
+      # Optional: a Tailscale auth key makes the bridge URL PERMANENT
+      # (https://<TS_HOSTNAME>.<tailnet>.ts.net) instead of a random
+      # trycloudflare subdomain. Accepts either secret name.
+      TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY || secrets.TS_AUTHKEY }}
+      TS_HOSTNAME: ${{ vars.TS_HOSTNAME || 'droidpocket' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Funnel gives a real HTTPS hostname on the tailnet, so the browser can
+      # open wss:// from the HTTPS Vercel page (a raw 100.x.y.z IP cannot:
+      # mixed content). The node is ephemeral -- when this job ends it leaves
+      # the tailnet and the name is free again for the next run.
+      - name: Join tailnet & publish permanent Funnel URL
+        if: ${{ env.TAILSCALE_AUTHKEY != '' }}
+        run: |
+          set -uo pipefail
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo mkdir -p /var/lib/tailscale
+          if ! pgrep -x tailscaled >/dev/null 2>&1; then
+            sudo nohup tailscaled --tun=userspace-networking \
+              --state=/var/lib/tailscale/tailscaled.state > /tmp/tailscaled.log 2>&1 &
+          fi
+          for i in $(seq 1 30); do
+            sudo tailscale status >/dev/null 2>&1 && break
+            sleep 1
+          done
+          sudo tailscale up --authkey="${TAILSCALE_AUTHKEY}" \
+            --hostname="${TS_HOSTNAME}" --accept-dns=false || true
+          sudo tailscale funnel --bg 7860 \
+            || echo "::warning title=droidpocket-ts::Funnel failed - enable HTTPS certificates and Funnel for this node in the Tailscale admin console"
+          # Only trust the name once the node is actually connected, otherwise a
+          # half-registered node would publish a hostname that serves nothing.
+          TS_DNS="$(sudo tailscale status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.BackendState!=="Running")return;process.stdout.write(String(j.Self.DNSName||"").replace(/\.$/,""))}catch{}})')"
+          if [ -n "$TS_DNS" ]; then
+            echo "TS_DNS=$TS_DNS" >> "$GITHUB_ENV"
+            echo "Permanent bridge host: https://${TS_DNS}/"
+            if [ "$TS_DNS" != "${TS_HOSTNAME}" ]; then
+              echo "::warning title=droidpocket-ts::Node registered as '${TS_DNS}' instead of '${TS_HOSTNAME}' (stale node with that name still exists). Delete it in the Tailscale admin console, and make the auth key ephemeral + reusable so the name is released after every run."
+            fi
+          else
+            echo "::warning title=droidpocket-ts::Could not read the tailnet DNS name; falling back to cloudflared."
+          fi
 
       # The runner only has ~18 GB free until the unused preinstalled toolchains
       # (~20 GB) are gone, which is not enough to unpack the 4.2 GB Quickboot
