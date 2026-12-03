@@ -31,10 +31,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Reclaim Runner SSD Space in Background (0s wait)
-        run: |
-          env -u RUNNER_TRACKING_ID nohup sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/powershell </dev/null >/dev/null 2>&1 &
-
       - name: Restore Pre-Booted Android 16 + Play Store RAM Snapshot
         id: snap-cache
         uses: actions/cache/restore@v4
