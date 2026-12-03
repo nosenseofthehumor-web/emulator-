@@ -1,0 +1,81 @@
+name: DroidPocket Cloud Android 16
+
+on:
+  workflow_dispatch:
+    inputs:
+      pub_key:
+        description: "Optional X25519 public key (auto-supplied by Vercel auto-wake)"
+        required: false
+        default: ""
+      idle_stop_sec:
+        description: "Seconds after closing website before auto-stopping (default 45)"
+        required: false
+        default: "45"
+
+concurrency:
+  group: droidpocket-cloud-android
+  cancel-in-progress: false
+
+jobs:
+  android16:
+    name: Android 16 + Google Play (KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Android 16 Google Play system image
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-36
+          key: droidpocket-sysimg-a36-playstore-v1
+
+      - name: Restore persistent AVD user data (Private repos only)
+        if: github.event.repository.private == true
+        uses: actions/cache@v4
+        with:
+          path: ~/.droidpocket-android/avd
+          key: droidpocket-avd-a36-${{ github.run_id }}
+          restore-keys: |
+            droidpocket-avd-a36-
+
+      - name: Boot Android 16 + Google Play + Cloudflare HTTPS Tunnel
+        env:
+          DROIDPOCKET_PUB_KEY: ${{ inputs.pub_key }}
+          SECRET_BRIDGE_TOKEN: ${{ secrets.BRIDGE_TOKEN }}
+        run: |
+          if [ -n "$SECRET_BRIDGE_TOKEN" ]; then
+            BRIDGE_TOKEN="$SECRET_BRIDGE_TOKEN"
+          else
+            BRIDGE_TOKEN="$(openssl rand -hex 24)"
+          fi
+          echo "::add-mask::${BRIDGE_TOKEN}"
+          echo "BRIDGE_TOKEN=${BRIDGE_TOKEN}" >> "$GITHUB_ENV"
+
+          chmod +x cloud-android/*.sh
+          ANDROID_VERSION=16 \
+          ANDROID_API=36 \
+          USE_PLAYSTORE=1 \
+          USE_CLOUDFLARED=1 \
+          START_BRIDGE=0 \
+          BRIDGE_TOKEN="$BRIDGE_TOKEN" \
+          bash cloud-android/start.sh
+
+          node cloud-android/encrypt-tunnel.mjs /tmp/droidpocket-artifact/tunnel.json
+
+      - name: Publish encrypted tunnel endpoint for Vercel auto-connect
+        uses: actions/upload-artifact@v4
+        with:
+          name: droidpocket-tunnel
+          path: /tmp/droidpocket-artifact/tunnel.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Run ADB WebSocket Bridge (auto-stops when website closes)
+        env:
+          AUTO_STOP_ENABLED: "1"
+          AUTO_STOP_IDLE_SEC: ${{ inputs.idle_stop_sec || '45' }}
+          BOOT_IDLE_STOP_SEC: "600"
+        run: |
+          node cloud-android/bridge.mjs

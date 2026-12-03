@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
+# DroidPocket Fast Cloud Android 16 Launcher (with Google Play Store support)
+# Works on:
+#   - GitHub Actions ubuntu-24.04 KVM Runner (.github/workflows/cloud-android.yml — free, no card)
+#   - GitHub Codespaces (KVM native -> Android 16 API 36 + Official Certified Google Play Store)
+#   - Oracle Cloud Always-Free ARM64 / Linux Binder hosts (Redroid Android 16 + MindTheGapps Play Store)
+#   - DevPod, WSL2, or any Linux KVM host
 set -euo pipefail
 
-if ! command -v docker >/dev/null 2>&1; then
-  echo "ERROR: 'docker' is not installed in this Codespace container."
-  echo "Fix: Press Ctrl+Shift+P (or Cmd+Shift+P) -> select 'Codespaces: Rebuild Container' (or 'Full Rebuild Container')"
-  echo "so GitHub loads .devcontainer/devcontainer.json with Docker-in-Docker enabled."
-  exit 1
-fi
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ARCH="$(uname -m)"
 
-echo "[1/3] Checking Android kernel capabilities (binder / kvm)..."
+ANDROID_VERSION="${ANDROID_VERSION:-16}"
+ANDROID_API="${ANDROID_API:-36}"
+USE_PLAYSTORE="${USE_PLAYSTORE:-1}"
+EMU_WIDTH="${EMU_WIDTH:-720}"
+EMU_HEIGHT="${EMU_HEIGHT:-1560}"
+EMU_DPI="${EMU_DPI:-300}"
+FPS="${FPS:-60}"
+
+echo "=================================================================="
+echo " DroidPocket Cloud Android ${ANDROID_VERSION} (Play Store: ${USE_PLAYSTORE}, Arch: ${ARCH})"
+echo "=================================================================="
+
+# Detect kernel capabilities
 sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" 2>/dev/null || true
-
 HAS_BINDER=0
 if [ -e /dev/binder ] || [ -e /dev/binderfs/binder ]; then
   HAS_BINDER=1
@@ -21,152 +34,399 @@ elif grep -q binder /proc/filesystems 2>/dev/null; then
   fi
 fi
 
-echo "[0/3] DroidPocket Cloud Android launcher (v6) - checking Docker..."
-docker rm -f droidpocket-android >/dev/null 2>&1 || true
-docker volume rm -f droidpocket-sysimg35 >/dev/null 2>&1 || true
-docker image prune -f >/dev/null 2>&1 || true
+HAS_KVM=0
+if [ -e /dev/kvm ]; then
+  if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null 2>&1 || true
+    sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+    sudo udevadm trigger --name-match=kvm >/dev/null 2>&1 || true
+    sudo chmod 666 /dev/kvm 2>/dev/null || true
+  fi
+  if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    HAS_KVM=1
+  fi
+fi
 
-ANDROID_VERSION="${ANDROID_VERSION:-13}"
-USE_PLAYSTORE="${USE_PLAYSTORE:-1}"
+apply_fast_android_settings() {
+  local ADB_BIN="$1"
+  local SERIAL="$2"
+  timeout 10 "$ADB_BIN" -s "$SERIAL" shell '
+    settings put global window_animation_scale 0
+    settings put global transition_animation_scale 0
+    settings put global animator_duration_scale 0
+    settings put global hide_error_dialogs 1
+    settings put secure anr_show_background 0
+    settings put system screen_off_timeout 2147483647
+    svc power stayon true 2>/dev/null || true
+    cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true
+    cmd device_config set_sync_disabled_for_tests persistent 2>/dev/null || true
+    cmd device_config put activity_manager max_cached_processes 8 2>/dev/null || true
+    am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+  ' >/dev/null 2>&1 || true
+}
 
-if [ "$HAS_BINDER" -eq 1 ]; then
-  echo "[2/3] Binder detected -> Starting Redroid Android ${ANDROID_VERSION} container on port 5555..."
-  docker run -d --name droidpocket-android \
-    --privileged \
-    -v droidpocket-data:/data \
-    -p 127.0.0.1:5555:5555 \
-    "redroid/redroid:${ANDROID_VERSION}.0.0-latest" \
-    androidboot.redroid_width=720 \
-    androidboot.redroid_height=1560 \
-    androidboot.redroid_dpi=320 \
-    androidboot.redroid_fps=60 \
-    androidboot.redroid_gpu_mode=guest
-elif [ -e /dev/kvm ]; then
-  BASE_IMAGE="${ANDROID_IMAGE:-budtmo/docker-android:emulator_13.0}"
+start_kvm_android16() {
+  echo "[1/3] Preparing native KVM Android ${ANDROID_VERSION} (API ${ANDROID_API}) + Google Play Store..."
+
+  # Stop any previous emulator or Redroid container cleanly
+  pkill -f "qemu-system-" 2>/dev/null || true
+  pkill -f "emulator @droidpocket" 2>/dev/null || true
+  if command -v docker >/dev/null 2>&1; then
+    docker rm -f droidpocket-android >/dev/null 2>&1 || true
+  fi
+
+  # Ensure Java 17+ and headless emulator libraries are present
+  if ! command -v java >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
+    echo "  Installing OpenJDK & emulator host dependencies..."
+    sudo apt-get update -y >/dev/null
+    sudo apt-get install -y --no-install-recommends \
+      openjdk-21-jre-headless android-tools-adb curl unzip ca-certificates \
+      libpulse0 libnss3 libxcb1 libx11-6 libxcomposite1 libxcursor1 \
+      libxdamage1 libxext6 libxfixes3 libxi6 libxrender1 libxtst6 libgl1 libegl1 \
+      libasound2t64 2>/dev/null || \
+    sudo apt-get install -y --no-install-recommends \
+      default-jre-headless android-tools-adb curl unzip ca-certificates \
+      libpulse0 libnss3 libxcb1 libx11-6 libxcomposite1 libxcursor1 \
+      libxdamage1 libxext6 libxfixes3 libxi6 libxrender1 libxtst6 libgl1 libegl1 \
+      libasound2
+  fi
+
+  # Choose persistent storage path with the most free disk space (keeps git workspace clean)
+  SDK_BASE="$HOME/.droidpocket-android"
+  if [ -d /workspaces ] && [ -w /workspaces ]; then
+    HOME_FREE=$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+    WS_FREE=$(df -Pm /workspaces 2>/dev/null | awk 'NR==2 {print $4}')
+    if [ "${WS_FREE:-0}" -gt "$(( ${HOME_FREE:-0} + 2048 ))" ]; then
+      SDK_BASE="/workspaces/.droidpocket-android"
+    fi
+  fi
+
+  export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$SDK_BASE/sdk}"
+  export ANDROID_HOME="$ANDROID_SDK_ROOT"
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$SDK_BASE/avd}"
+  mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_AVD_HOME" "$SDK_BASE/logs"
+
+  SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+  AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+
+  if [ ! -x "$SDKMANAGER" ]; then
+    echo "  Downloading lightweight official Google Android Command-Line Tools..."
+    TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
+    curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+    rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest" "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools"
+    unzip -q "$TMP_ZIP" -d "$ANDROID_SDK_ROOT/cmdline-tools"
+    mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+    rm -f "$TMP_ZIP"
+  fi
+
+  yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+  # Check if an Android 16 system image is already installed locally
+  INSTALLED_IMG=$(find "$ANDROID_SDK_ROOT/system-images" -maxdepth 4 -name "system.img" 2>/dev/null | grep "android-${ANDROID_API}" | sort -r | head -n1 || true)
+  if [ -n "$INSTALLED_IMG" ]; then
+    SYS_PKG=$(dirname "$INSTALLED_IMG" | sed "s|$ANDROID_SDK_ROOT/||; s|/|;|g")
+    echo "  Found cached Android ${ANDROID_VERSION} system image: $SYS_PKG"
+  else
+    echo "  Resolving official Android ${ANDROID_VERSION} (API ${ANDROID_API}) Google Play system image..."
+    CPU_ABI="x86_64"
+    [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CPU_ABI="arm64-v8a"
+    AVAILABLE=$("$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --list 2>/dev/null | awk '{print $1}' | grep "^system-images;" || true)
+
+    SYS_PKG=""
+    if [ "$USE_PLAYSTORE" = "1" ]; then
+      for candidate in \
+        "system-images;android-${ANDROID_API};google_apis_playstore;${CPU_ABI}" \
+        $(echo "$AVAILABLE" | grep -E "^system-images;android-${ANDROID_API}(\.[0-9]+)?;google_apis_playstore;${CPU_ABI}$" | sort -r) \
+        "system-images;android-35;google_apis_playstore;${CPU_ABI}"; do
+        if echo "$AVAILABLE" | grep -qx "$candidate"; then
+          SYS_PKG="$candidate"
+          break
+        fi
+      done
+    fi
+    if [ -z "$SYS_PKG" ]; then
+      for candidate in \
+        "system-images;android-${ANDROID_API};google_apis;${CPU_ABI}" \
+        "system-images;android-35;google_apis;${CPU_ABI}"; do
+        if echo "$AVAILABLE" | grep -qx "$candidate"; then
+          SYS_PKG="$candidate"
+          break
+        fi
+      done
+    fi
+    SYS_PKG="${SYS_PKG:-system-images;android-${ANDROID_API};google_apis_playstore;${CPU_ABI}}"
+
+    echo "  Installing emulator, platform-tools & $SYS_PKG (first run only, cached afterwards)..."
+    PKGS=("$SYS_PKG")
+    [ -x "$ANDROID_SDK_ROOT/platform-tools/adb" ] || PKGS+=("platform-tools")
+    [ -x "$ANDROID_SDK_ROOT/emulator/emulator" ] || PKGS+=("emulator")
+    "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "${PKGS[@]}"
+    rm -rf "$ANDROID_SDK_ROOT/.temp" "$ANDROID_SDK_ROOT/.downloadIntermediates" 2>/dev/null || true
+  fi
+
+  ADB_BIN="$ANDROID_SDK_ROOT/platform-tools/adb"
+  [ -x "$ADB_BIN" ] || ADB_BIN="$(command -v adb)"
+  EMU_BIN="$ANDROID_SDK_ROOT/emulator/emulator"
+
+  AVD_NAME="droidpocket_a${ANDROID_API}"
+  AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
+  CFG="$AVD_DIR/config.ini"
+
   HOST_CORES=$(nproc 2>/dev/null || echo 2)
-  EMU_CORES=$(( HOST_CORES > 4 ? HOST_CORES - 1 : HOST_CORES ))
-  EMU_RAM="${EMU_RAM:-3584}"
-  echo "[2/3] KVM detected -> Starting headless Android Emulator with Google Play ($BASE_IMAGE, ${EMU_CORES} cores, ${EMU_RAM}MB RAM)..."
-  docker run -d --name droidpocket-android \
-    --privileged \
-    --device /dev/kvm \
-    --shm-size=1g \
-    --entrypoint /bin/bash \
-    -v droidpocket-playstore33:/opt/android/system-images/android-33/google_apis_playstore \
-    -v droidpocket-avd:/home/androidusr/.android/avd \
-    -p 127.0.0.1:5555:5555 \
-    -e EMU_CORES="$EMU_CORES" \
-    -e EMU_RAM="$EMU_RAM" \
-    -e USE_PLAYSTORE="$USE_PLAYSTORE" \
-    "$BASE_IMAGE" \
-    -lc '
-      set -e
-      sudo chown 1300:1301 /dev/kvm 2>/dev/null || true
-      PLAY_DIR="/opt/android/system-images/android-33/google_apis_playstore"
-      sudo mkdir -p "$PLAY_DIR" /opt/android/licenses /opt/android/temp
-      sudo chown -R 1300:1301 "$PLAY_DIR" /opt/android/licenses /opt/android/temp
-      if [ "$USE_PLAYSTORE" = "1" ] && [ ! -f "$PLAY_DIR/x86_64/system.img" ]; then
-        rm -rf "${PLAY_DIR:?}/"* /opt/android/temp/* 2>/dev/null || true
-        FREE_MB=$(df -m /opt/android | awk "NR==2 {print \$4}")
-        if [ "${FREE_MB:-0}" -ge 6500 ]; then
-          echo "Downloading Google Play Store system image (android-33;google_apis_playstore;x86_64, first run only)..."
-          yes | sdkmanager --sdk_root=/opt/android --licenses >/dev/null 2>&1 || true
-          sdkmanager --sdk_root=/opt/android "system-images;android-33;google_apis_playstore;x86_64" || true
-          rm -rf /opt/android/temp/* /opt/android/.downloadIntermediates/* 2>/dev/null || true
-        else
-          echo "Skipping Play Store image download (only ${FREE_MB}MB free; need 6500MB). Using built-in Google APIs image."
-        fi
-        if [ ! -f "$PLAY_DIR/x86_64/system.img" ]; then
-          rm -rf "${PLAY_DIR:?}/"* 2>/dev/null || true
-        fi
-      fi
-      SYS_IMG=$(find /opt/android/system-images -name "system.img" | sort -r | head -n1 | xargs -r dirname | sed "s|/opt/android/||; s|/|;|g")
-      echo "Using system image: $SYS_IMG"
-      AVD_HOME="/home/androidusr/.android/avd"
-      sudo mkdir -p "$AVD_HOME"
-      sudo chown -R 1300:1301 /home/androidusr/.android 2>/dev/null || true
-      CFG="$AVD_HOME/droidpocket.avd/config.ini"
-      NEW_AVD=0
-      if [ ! -f "$CFG" ]; then
-        echo "no" | avdmanager create avd -f -n droidpocket -k "$SYS_IMG"
-        NEW_AVD=1
-      fi
-      if [ "$NEW_AVD" = "1" ] && [ -f "$CFG" ]; then
-        sed -i "/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.keyboard=/d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d; /^PlayStore\.enabled=/d" "$CFG"
-        cat >> "$CFG" <<EOF
-hw.lcd.width=720
-hw.lcd.height=1520
-hw.lcd.density=320
-hw.ramSize=${EMU_RAM}
-hw.keyboard=yes
-PlayStore.enabled=true
-disk.dataPartition.size=3072M
-sdcard.size=256M
-EOF
-        echo "AVD created: $SYS_IMG | $(grep disk.dataPartition.size "$CFG")"
-      else
-        echo "Reusing saved emulator (your apps and data are kept)."
-      fi
-      # A run that was killed (Codespace stop / rebuild) leaves lock files in the saved volume, and the
-      # emulator then refuses to start ("multiple emulators with the same AVD"). Only one copy ever runs
-      # here (the old container is removed first), so clearing stale locks is safe.
-      find "$AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
-      SNAP_NAME="droidpocket_boot"
-      SNAP_DIR="$AVD_HOME/droidpocket.avd/snapshots/$SNAP_NAME"
-      if [ -f "$AVD_HOME/snapshot_ok" ] && [ -d "$SNAP_DIR" ]; then
-        echo "Fast boot: restoring saved snapshot."
-        SNAP_ARGS="-snapshot $SNAP_NAME -no-snapshot-save"
-      else
-        rm -rf "$SNAP_DIR" "$AVD_HOME/snapshot_ok" 2>/dev/null || true
-        echo "Cold boot (a snapshot is saved afterwards, so later starts are faster)."
-        SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
-      fi
-      CONTAINER_IP=$(hostname -i | cut -d" " -f1)
-      socat tcp-listen:5555,bind="$CONTAINER_IP",reuseaddr,fork tcp:127.0.0.1:5555 &
-      exec emulator @droidpocket -no-window -no-audio -no-boot-anim $SNAP_ARGS -gpu swiftshader_indirect -memory "${EMU_RAM}" -cores "${EMU_CORES}" -accel on -ports 5554,5555
-    '
+  HOST_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 7800)
+  if [ -z "${EMU_RAM:-}" ]; then
+    if [ "$HOST_RAM_MB" -ge 13000 ]; then
+      EMU_RAM=6144
+    elif [ "$HOST_RAM_MB" -ge 7000 ]; then
+      EMU_RAM=4096
+    else
+      EMU_RAM=3072
+    fi
+  fi
+  EMU_CORES="${EMU_CORES:-$HOST_CORES}"
 
-  echo "Waiting for Android to boot (first Play Store run downloads ~1.3GB once)..."
+  if [ ! -f "$CFG" ]; then
+    echo "  Creating Pixel 9 / Android ${ANDROID_VERSION} AVD ($SYS_PKG)..."
+    echo "no" | "$AVDMANAGER" create avd -f -n "$AVD_NAME" -k "$SYS_PKG" -p "$AVD_DIR" -d "pixel_7" 2>/dev/null || \
+      echo "no" | "$AVDMANAGER" create avd -f -n "$AVD_NAME" -k "$SYS_PKG" -p "$AVD_DIR"
+  fi
+
+  # Tune AVD hardware profile for maximum KVM speed + Google Play compatibility
+  sed -i '/^hw\.lcd\./d; /^hw\.ramSize=/d; /^hw\.cpu\.ncore=/d; /^hw\.keyboard=/d; /^hw\.gpu\./d; /^disk\.dataPartition\.size=/d; /^sdcard\.size=/d; /^PlayStore\.enabled=/d; /^fastboot\./d; /^showDeviceFrame=/d' "$CFG"
+  PLAY_FLAG="false"
+  echo "$SYS_PKG" | grep -q "playstore" && PLAY_FLAG="true"
+  cat >> "$CFG" <<EOF
+PlayStore.enabled=${PLAY_FLAG}
+hw.lcd.width=${EMU_WIDTH}
+hw.lcd.height=${EMU_HEIGHT}
+hw.lcd.density=${EMU_DPI}
+hw.ramSize=${EMU_RAM}
+hw.cpu.ncore=${EMU_CORES}
+hw.keyboard=yes
+hw.gpu.enabled=yes
+hw.gpu.mode=auto
+disk.dataPartition.size=6144M
+sdcard.size=512M
+fastboot.forceColdBoot=no
+fastboot.forceFastBoot=yes
+showDeviceFrame=no
+EOF
+
+  # Clear stale locks left behind when a Codespace/VM stops mid-session
+  find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
+
+  SNAP_NAME="droidpocket_fastboot"
+  SNAP_DIR="$AVD_DIR/snapshots/$SNAP_NAME"
+  if [ -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] && [ -d "$SNAP_DIR" ]; then
+    echo "[2/3] Fast Boot: restoring saved Android ${ANDROID_VERSION} snapshot (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
+    SNAP_ARGS="-snapshot $SNAP_NAME -no-snapshot-save"
+  else
+    rm -rf "$SNAP_DIR" "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" 2>/dev/null || true
+    echo "[2/3] Cold Booting Android ${ANDROID_VERSION} (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM — saving fast snapshot after boot)..."
+    SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
+  fi
+
+  GPU_MODE="${EMU_GPU:-swangle_indirect}"
+  EMU_LOG="$SDK_BASE/logs/emulator.log"
+  : > "$EMU_LOG"
+
+  launch_emu() {
+    local gpu="$1"
+    nohup "$EMU_BIN" @"$AVD_NAME" \
+      -no-window \
+      -no-audio \
+      -no-boot-anim \
+      -no-metrics \
+      $SNAP_ARGS \
+      -gpu "$gpu" \
+      -memory "$EMU_RAM" \
+      -cores "$EMU_CORES" \
+      -accel on \
+      -ports 5554,5555 \
+      >> "$EMU_LOG" 2>&1 &
+    EMU_PID=$!
+  }
+
+  launch_emu "$GPU_MODE"
+  sleep 4
+  if ! kill -0 "$EMU_PID" 2>/dev/null && [ "$GPU_MODE" != "swiftshader_indirect" ]; then
+    echo "  GPU mode '$GPU_MODE' exited early; retrying with 'swiftshader_indirect'..."
+    find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
+    launch_emu "swiftshader_indirect"
+  fi
+
+  echo "  Waiting for Android ${ANDROID_VERSION} to finish booting..."
+  BOOTED=0
   for i in $(seq 1 120); do
-    if ! docker ps --format '{{.Names}}' | grep -qx droidpocket-android; then
-      echo "ERROR: droidpocket-android exited unexpectedly. Container logs:"
-      docker logs --tail 30 droidpocket-android 2>/dev/null || true
+    if ! kill -0 "$EMU_PID" 2>/dev/null; then
+      echo "ERROR: Android emulator exited unexpectedly. Last logs:"
+      tail -n 35 "$EMU_LOG" || true
       exit 1
     fi
-    adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
-    BOOTED=$(timeout 3 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
-    if [ "$BOOTED" = "1" ]; then
-      echo "  Android booted (READY)!"
-      timeout 6 adb -s 127.0.0.1:5555 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global hide_error_dialogs 1; settings put secure anr_show_background 0; cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS" >/dev/null 2>&1 || true
-      if ! docker exec droidpocket-android test -f /home/androidusr/.android/avd/snapshot_ok 2>/dev/null; then
-        echo "  Saving a fast-boot snapshot (one time, about a minute)..."
-        sleep 20
-        SNAP_OUT=$(timeout 240 docker exec droidpocket-android bash -lc 'ADB=$(command -v adb || echo /opt/android/platform-tools/adb); $ADB -s emulator-5554 emu avd snapshot save droidpocket_boot' 2>&1 || true)
-        if echo "$SNAP_OUT" | grep -q "^OK"; then
-          docker exec droidpocket-android touch /home/androidusr/.android/avd/snapshot_ok >/dev/null 2>&1 || true
-          echo "  Snapshot saved. Later starts will be much faster."
-        else
-          echo "  Could not save a snapshot (${SNAP_OUT:-no output}). Next start will cold boot as before."
-        fi
-      fi
+    "$ADB_BIN" connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+    STATE=$(timeout 3 "$ADB_BIN" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || \
+            timeout 3 "$ADB_BIN" -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    if [ "$STATE" = "1" ]; then
+      BOOTED=1
       break
     fi
-    LAST_LOG=$(docker logs --tail 1 droidpocket-android 2>/dev/null | tr -d '\r' || true)
-    echo "  [$i/120] ${LAST_LOG:-booting...}"
-    sleep 3
+    echo "  [$i/120] booting Android ${ANDROID_VERSION}..."
+    sleep 2
   done
-  adb kill-server >/dev/null 2>&1 || true
+
+  if [ "$BOOTED" -ne 1 ]; then
+    echo "ERROR: Android did not finish booting in time. Last logs:"
+    tail -n 40 "$EMU_LOG" || true
+    exit 1
+  fi
+
+  SERIAL="emulator-5554"
+  "$ADB_BIN" -s "$SERIAL" get-state >/dev/null 2>&1 || SERIAL="127.0.0.1:5555"
+  echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
+  apply_fast_android_settings "$ADB_BIN" "$SERIAL"
+
+  if [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then
+    echo "  Saving Quickboot snapshot (makes all future wakes boot in ~8-12 seconds)..."
+    sleep 10
+    SNAP_OUT=$(timeout 180 "$ADB_BIN" -s emulator-5554 emu avd snapshot save "$SNAP_NAME" 2>&1 || true)
+    if echo "$SNAP_OUT" | grep -q "OK"; then
+      touch "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
+      echo "  Snapshot saved!"
+    else
+      echo "  Snapshot note: ${SNAP_OUT:-skipped}"
+    fi
+  fi
+
+  # Release local adb-server lock on 127.0.0.1:5555 so browser WebADB connects directly with 0 contention
+  "$ADB_BIN" kill-server >/dev/null 2>&1 || true
+}
+
+start_redroid_android16() {
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "ERROR: Docker is required for Redroid binder mode."
+    exit 1
+  fi
+
+  REDROID_IMAGE="redroid/redroid:${ANDROID_VERSION}.0.0-latest"
+  if [ "$USE_PLAYSTORE" = "1" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
+    CUSTOM_IMG="droidpocket-redroid:${ANDROID_VERSION}-playstore"
+    if ! docker image inspect "$CUSTOM_IMG" >/dev/null 2>&1; then
+      echo "[1/3] Building Redroid Android ${ANDROID_VERSION} + Google Play Store (MindTheGapps ARM64)..."
+      WORK="$(mktemp -d /tmp/redroid-gapps.XXXXXX)"
+      MTG_REPO="MindTheGapps/${ANDROID_VERSION}.0.0-arm64"
+      GAPPS_URL=$(curl -fsSL "https://api.github.com/repos/${MTG_REPO}/releases/latest" | \
+        grep -Eo 'https://github\.com/[^"]+\.zip' | grep -v '\.sha256' | head -n1 || true)
+      if [ -n "$GAPPS_URL" ]; then
+        echo "  Downloading $GAPPS_URL..."
+        curl -fL "$GAPPS_URL" -o "$WORK/gapps.zip"
+        mkdir -p "$WORK/extract" "$WORK/ctx"
+        unzip -q "$WORK/gapps.zip" "system/*" -d "$WORK/extract"
+        mv "$WORK/extract/system" "$WORK/ctx/system"
+        cat > "$WORK/ctx/Dockerfile" <<EOF
+FROM ${REDROID_IMAGE}
+COPY system /system
+EOF
+        docker build -t "$CUSTOM_IMG" "$WORK/ctx"
+        REDROID_IMAGE="$CUSTOM_IMG"
+      else
+        echo "  Could not locate MindTheGapps release for ${MTG_REPO}; booting base Android ${ANDROID_VERSION}."
+      fi
+      rm -rf "$WORK"
+    else
+      REDROID_IMAGE="$CUSTOM_IMG"
+    fi
+  fi
+
+  echo "[2/3] Starting Redroid Android ${ANDROID_VERSION} ($REDROID_IMAGE) at ${EMU_WIDTH}x${EMU_HEIGHT}@${FPS}fps..."
+  docker rm -f droidpocket-android >/dev/null 2>&1 || true
+  docker run -d --name droidpocket-android \
+    --privileged \
+    --network host \
+    -v droidpocket-data:/data \
+    "$REDROID_IMAGE" \
+    androidboot.hardware=redroid \
+    androidboot.use_memfd=1 \
+    androidboot.redroid_width="$EMU_WIDTH" \
+    androidboot.redroid_height="$EMU_HEIGHT" \
+    androidboot.redroid_dpi="$EMU_DPI" \
+    androidboot.redroid_fps="$FPS" \
+    androidboot.redroid_gpu_mode=auto \
+    ro.setupwizard.mode=DISABLED \
+    ro.product.manufacturer=Google \
+    ro.product.brand=google \
+    ro.product.model="Pixel 9 Pro"
+
+  echo "  Waiting for Redroid Android ${ANDROID_VERSION} to finish booting..."
+  for i in $(seq 1 60); do
+    if [ "$(docker exec droidpocket-android getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      echo "  Android ${ANDROID_VERSION} READY!"
+      break
+    fi
+    sleep 2
+  done
+
+  docker exec droidpocket-android sh -c '
+    settings put global window_animation_scale 0
+    settings put global transition_animation_scale 0
+    settings put global animator_duration_scale 0
+    settings put system screen_off_timeout 2147483647
+  ' >/dev/null 2>&1 || true
+}
+
+# Prefer native KVM on x86_64 (gives official certified Android 16 Play Store + ARM64 app translation);
+# prefer Redroid Binder on ARM64 (Oracle Always-Free ARM) or when KVM isn't exposed.
+if [ "$HAS_KVM" -eq 1 ] && [ "${FORCE_REDROID:-0}" != "1" ] && [ "$ARCH" = "x86_64" ]; then
+  start_kvm_android16
+elif [ "$HAS_BINDER" -eq 1 ]; then
+  start_redroid_android16
+elif [ "$HAS_KVM" -eq 1 ]; then
+  start_kvm_android16
 else
-  echo "ERROR: Neither Android binder (/dev/binder) nor KVM (/dev/kvm) is exposed by this VM."
-  echo "This Codespace host kernel blocks Android virtualization."
-  echo "Alternatives that do work:"
-  echo "  1) Connect your phone via Wireless ADB or USB in DroidPocket"
-  echo "  2) Run this script on an Oracle Cloud Always-Free ARM VM or local WSL2/Linux PC"
+  echo "ERROR: Neither KVM (/dev/kvm) nor Android Binder (/dev/binder) is exposed on this host."
+  echo "Free platforms that DO expose KVM or Binder:"
+  echo "  1) GitHub Actions On-Demand Runner (.github/workflows/cloud-android.yml — free, no card)"
+  echo "  2) GitHub Codespaces (.devcontainer included)"
+  echo "  3) Oracle Cloud Always-Free ARM64 VM (cloud-android/Oracle/setup-oracle.sh)"
+  echo "  4) DevPod / Local WSL2 or Linux PC"
   exit 1
 fi
 
-echo "[3/3] Starting WebSocket-to-ADB bridge on port 7860..."
+# Optional zero-signup Cloudflare Quick Tunnel when USE_CLOUDFLARED=1
+if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    echo "Installing cloudflared quick tunnel binary..."
+    CF_ARCH="amd64"
+    [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CF_ARCH="arm64"
+    sudo curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" \
+      -o /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
+  fi
+  pkill -f "cloudflared tunnel" 2>/dev/null || true
+  nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 > /tmp/cloudflared.log 2>&1 &
+  for _ in $(seq 1 25); do
+    CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)
+    if [ -n "$CF_URL" ]; then
+      echo "$CF_URL" > /tmp/droidpocket-tunnel-base.txt
+      FULL_URL="${CF_URL}/"
+      [ -n "${BRIDGE_TOKEN:-}" ] && FULL_URL="${CF_URL}/?token=${BRIDGE_TOKEN}"
+      echo "$FULL_URL" > /tmp/droidpocket-url.txt
+      echo "=================================================================="
+      if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+        echo " Cloudflare HTTPS/WSS Tunnel Ready (encrypted for Vercel handoff)"
+      else
+        echo " Public HTTPS/WSS Bridge URL: $FULL_URL"
+      fi
+      echo "=================================================================="
+      break
+    fi
+    sleep 1
+  done
+fi
+
+if [ "${START_BRIDGE:-1}" = "0" ]; then
+  echo "[3/3] Android 16 & tunnel ready (START_BRIDGE=0 -> caller will run bridge.mjs)."
+  exit 0
+fi
+
+echo "[3/3] Starting low-latency WebSocket-to-ADB bridge on port 7860..."
 pkill -f "cloud-android/bridge.mjs" 2>/dev/null || true
-echo "Ensure port 7860 Visibility is Public (Protocol: HTTP),"
-echo "then paste your forwarded https://...-7860.app.github.dev URL into DroidPocket."
-exec node "$(dirname "$0")/bridge.mjs"
+exec node "$HERE/bridge.mjs"

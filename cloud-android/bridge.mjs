@@ -1,10 +1,15 @@
 /**
- * Zero-dependency WebSocket-to-ADB-TCP relay for DroidPocket.
- * Bridges browser WebSocket (ws:// or wss://) to an ADB daemon (e.g. Redroid on 127.0.0.1:5555).
+ * High-speed, zero-dependency WebSocket-to-ADB-TCP relay for DroidPocket.
+ *
+ * Performance & Lifecycle features:
+ * - TCP_NODELAY on both browser WS and local ADB sockets (eliminates 40-80ms Nagle touch lag)
+ * - Zero-copy corked WebSocket frame writes + fast 32-bit XOR unmasking
+ * - Automatic reload-safe Codespace shutdown when the Vercel website is closed
  *
  * Usage:
  *   ADB_TARGET_HOST=127.0.0.1 ADB_TARGET_PORT=5555 PORT=7860 node cloud-android/bridge.mjs
  */
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -15,20 +20,60 @@ const ADB_HOST = process.env.ADB_TARGET_HOST || '127.0.0.1';
 const ADB_PORT = Number(process.env.ADB_TARGET_PORT || 5555);
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-// --- Access control (set via env; see setup-oracle.sh) ---
-// BRIDGE_TOKEN: secret; clients connect to wss://host/?token=SECRET
-// ALLOWED_ORIGINS: comma-separated, e.g. https://my-app.vercel.app (empty = any origin)
 const TOKEN = process.env.BRIDGE_TOKEN || '';
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map((x) => x.trim())
   .filter(Boolean);
 
+// Auto-stop defaults to ON inside GitHub Codespaces and GitHub Actions (45s reload-safe grace after
+// closing tab, 10 min boot idle timeout if nobody connects). Set AUTO_STOP_ENABLED=0 to disable.
+const IS_CODESPACE = process.env.CODESPACES === 'true' || Boolean(process.env.CODESPACE_NAME);
+const IS_GH_ACTIONS = process.env.GITHUB_ACTIONS === 'true';
+const IS_EPHEMERAL_CLOUD = IS_CODESPACE || IS_GH_ACTIONS;
+let autoStopEnabled =
+  process.env.AUTO_STOP_ENABLED !== undefined
+    ? process.env.AUTO_STOP_ENABLED !== '0' && process.env.AUTO_STOP_ENABLED !== 'false'
+    : IS_EPHEMERAL_CLOUD;
+let idleStopSec = Number(process.env.AUTO_STOP_IDLE_SEC || 45);
+const bootIdleStopSec = Number(process.env.BOOT_IDLE_STOP_SEC || 600);
+let stopWebhookUrl = sanitizeStopWebhook(process.env.STOP_WEBHOOK_URL || '');
+
+let activeClients = 0;
+let idleTimer = null;
+let bootIdleTimer = null;
+let stoppingNow = false;
+
+function sanitizeStopWebhook(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:') return '';
+    const host = u.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.internal') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.')
+    ) {
+      return '';
+    }
+    if (!/\/api\/(stop|codespace)\b/.test(u.pathname)) return '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
+
 function tokenOk(req) {
   if (!TOKEN) return true;
   let t = '';
   try {
-    t = new URL(req.url || '/', 'http://bridge').searchParams.get('token') || '';
+    t =
+      new URL(req.url || '/', 'http://bridge').searchParams.get('token') ||
+      String(req.headers['x-bridge-token'] || '');
   } catch {
     return false;
   }
@@ -43,8 +88,13 @@ function originOk(req) {
   return Boolean(o) && ALLOWED_ORIGINS.includes(o);
 }
 
-function encodeWsFrame(opcode, payload) {
-  const len = payload.length;
+function corsOriginHeader(req) {
+  const origin = req.headers.origin;
+  if (ALLOWED_ORIGINS.length === 0) return origin || '*';
+  return origin && ALLOWED_ORIGINS.includes(origin) ? origin : 'null';
+}
+
+function makeWsHeader(opcode, len) {
   let header;
   if (len < 126) {
     header = Buffer.allocUnsafe(2);
@@ -61,30 +111,265 @@ function encodeWsFrame(opcode, payload) {
     header[1] = 127;
     header.writeBigUInt64BE(BigInt(len), 2);
   }
-  return Buffer.concat([header, payload]);
+  return header;
+}
+
+function writeWsFrame(socket, opcode, payload) {
+  if (socket.destroyed) return;
+  const header = makeWsHeader(opcode, payload.length);
+  if (payload.length === 0) {
+    socket.write(header);
+    return;
+  }
+  socket.cork();
+  socket.write(header);
+  socket.write(payload);
+  socket.uncork();
+}
+
+function unmaskInPlace(buf, maskKey) {
+  const len = buf.length;
+  let i = 0;
+  if (len >= 8) {
+    const mask32 = maskKey.readInt32LE(0);
+    const limit = len - 3;
+    for (; i < limit; i += 4) {
+      buf.writeInt32LE(buf.readInt32LE(i) ^ mask32, i);
+    }
+  }
+  for (; i < len; i++) {
+    buf[i] ^= maskKey[i & 3];
+  }
+}
+
+function cancelStopTimers() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+  if (bootIdleTimer) {
+    clearTimeout(bootIdleTimer);
+    bootIdleTimer = null;
+  }
+}
+
+function flushAndroidDisk() {
+  return new Promise((resolve) => {
+    execFile('adb', ['-s', `${ADB_HOST}:${ADB_PORT}`, 'shell', 'sync'], { timeout: 4000 }, () => {
+      resolve();
+    });
+  });
+}
+
+async function stopCodespaceHost(reason) {
+  if (stoppingNow) return;
+  stoppingNow = true;
+  console.log(`[AutoStop] Stopping environment (${reason})...`);
+  await flushAndroidDisk();
+
+  // Inside GitHub Actions: cleanly shut down QEMU so QCOW2 cache flushes, then exit 0 to end the job
+  if (IS_GH_ACTIONS) {
+    await new Promise((resolve) => {
+      execFile('adb', ['-s', 'emulator-5554', 'emu', 'kill'], { timeout: 6000 }, () => resolve());
+    });
+    setTimeout(() => {
+      console.log('[AutoStop] Exiting GitHub Actions bridge cleanly (exit 0).');
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 1500).unref();
+    }, 1000);
+    return;
+  }
+
+  const csName = (process.env.CODESPACE_NAME || '').trim();
+  const ghPat = (process.env.GITHUB_PAT || '').trim();
+
+  // 1) Direct GitHub REST API if GITHUB_PAT is configured in Codespace secrets
+  if (csName && ghPat) {
+    try {
+      const r = await fetch(
+        `https://api.github.com/user/codespaces/${encodeURIComponent(csName)}/stop`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ghPat}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'droidpocket-bridge-autostop',
+          },
+        }
+      );
+      if (r.ok || r.status === 304) {
+        console.log('[AutoStop] Stopped Codespace via GitHub API.');
+        return;
+      }
+    } catch (err) {
+      console.warn('[AutoStop] GitHub API stop error:', err?.message || err);
+    }
+  }
+
+  // 2) Vercel stop webhook registered by the website (uses Vercel's GITHUB_PAT)
+  if (stopWebhookUrl) {
+    try {
+      const sep = stopWebhookUrl.includes('?') ? '&' : '?';
+      const r = await fetch(`${stopWebhookUrl}${sep}action=stop&format=json`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ action: 'stop', reason }),
+      });
+      if (r.ok) {
+        console.log('[AutoStop] Stopped Codespace via Vercel lifecycle webhook.');
+        return;
+      }
+    } catch (err) {
+      console.warn('[AutoStop] Webhook stop error:', err?.message || err);
+    }
+  }
+
+  // 3) GitHub CLI fallback inside Codespace
+  if (csName) {
+    execFile('gh', ['codespace', 'stop', '-c', csName], { timeout: 10000 }, (err) => {
+      if (!err) {
+        console.log('[AutoStop] Stopped Codespace via gh CLI.');
+      } else {
+        console.warn('[AutoStop] Could not auto-stop via gh CLI:', err.message);
+        stoppingNow = false;
+      }
+    });
+    return;
+  }
+
+  stoppingNow = false;
+}
+
+function scheduleIdleStop(reason, delaySec) {
+  if (!autoStopEnabled || delaySec <= 0 || activeClients > 0) return;
+  if (idleTimer) clearTimeout(idleTimer);
+  console.log(`[AutoStop] 0 active clients (${reason}) -> will auto-stop in ${delaySec}s unless reconnected.`);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (activeClients === 0 && autoStopEnabled) {
+      void stopCodespaceHost(reason);
+    }
+  }, delaySec * 1000);
+}
+
+if (autoStopEnabled && bootIdleStopSec > 0) {
+  bootIdleTimer = setTimeout(() => {
+    bootIdleTimer = null;
+    if (activeClients === 0 && autoStopEnabled) {
+      void stopCodespaceHost('no client connected after boot');
+    }
+  }, bootIdleStopSec * 1000);
 }
 
 const server = http.createServer((req, res) => {
-  const origin = req.headers.origin;
-  const allowOrigin =
-    ALLOWED_ORIGINS.length === 0 ? '*' : ALLOWED_ORIGINS.includes(origin) ? origin : 'null';
+  const allowOrigin = corsOriginHeader(req);
+  const commonHeaders = {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Bridge-Token',
+    'Cache-Control': 'no-store',
+  };
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, commonHeaders);
+    res.end();
+    return;
+  }
+
   if (!tokenOk(req)) {
-    res.writeHead(401, { 'Access-Control-Allow-Origin': allowOrigin });
+    res.writeHead(401, commonHeaders);
     res.end('unauthorized');
     return;
   }
+
+  let pathname = '/';
+  try {
+    pathname = new URL(req.url || '/', 'http://bridge').pathname;
+  } catch {
+    pathname = '/';
+  }
+
+  if (pathname === '/lifecycle' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => {
+      if (raw.length < 8192) raw += c.toString('utf8');
+    });
+    req.on('end', () => {
+      let body = {};
+      try {
+        body = raw ? JSON.parse(raw) : {};
+      } catch {
+        body = {};
+      }
+      if (typeof body.stopWebhookUrl === 'string') {
+        const clean = sanitizeStopWebhook(body.stopWebhookUrl);
+        if (clean) stopWebhookUrl = clean;
+      }
+      if (typeof body.autoStopEnabled === 'boolean') {
+        autoStopEnabled = body.autoStopEnabled;
+        if (!autoStopEnabled) cancelStopTimers();
+      }
+      if (typeof body.idleStopSec === 'number' && body.idleStopSec >= 10 && body.idleStopSec <= 3600) {
+        idleStopSec = Math.round(body.idleStopSec);
+      }
+
+      if (body.action === 'stop-now') {
+        res.writeHead(200, { ...commonHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, stopping: true }));
+        void stopCodespaceHost('manual / tab-close request');
+        return;
+      }
+      if (body.action === 'client-closing') {
+        const grace = typeof body.graceSec === 'number' ? Math.max(5, Math.min(120, body.graceSec)) : idleStopSec;
+        if (activeClients === 0) {
+          scheduleIdleStop('browser tab closed', grace);
+        }
+      }
+      if (body.action === 'cancel-stop') {
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      }
+
+      res.writeHead(200, { ...commonHeaders, 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          activeClients,
+          autoStopEnabled,
+          idleStopSec,
+          hasStopWebhook: Boolean(stopWebhookUrl),
+          isCodespace: IS_CODESPACE,
+          isGitHubActions: IS_GH_ACTIONS,
+        })
+      );
+    });
+    return;
+  }
+
   res.writeHead(200, {
+    ...commonHeaders,
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': allowOrigin,
   });
-  res.end(JSON.stringify({ service: 'droidpocket-adb-ws-bridge', status: 'ready' }));
+  res.end(
+    JSON.stringify({
+      service: 'droidpocket-adb-ws-bridge',
+      status: 'ready',
+      activeClients,
+      autoStopEnabled,
+      idleStopSec,
+      isCodespace: IS_CODESPACE,
+      isGitHubActions: IS_GH_ACTIONS,
+    })
+  );
 });
 
 server.on('upgrade', (req, socket) => {
   const okToken = tokenOk(req);
   const okOrigin = originOk(req);
   if (!okToken || !okOrigin) {
-    // Never print the token itself; only say which check failed and what origin was seen.
     console.warn(
       `[WS] Rejected: ${!okToken ? 'TOKEN missing/wrong' : ''}${!okToken && !okOrigin ? ' + ' : ''}` +
         `${!okOrigin ? `ORIGIN not allowed (got "${req.headers.origin || 'none'}", allowed: ${ALLOWED_ORIGINS.join(', ') || 'any'})` : ''}`
@@ -98,6 +383,18 @@ server.on('upgrade', (req, socket) => {
     socket.destroy();
     return;
   }
+
+  // Optional stop webhook query registration during WS upgrade
+  try {
+    const parsedUrl = new URL(req.url || '/', 'http://bridge');
+    const hook = sanitizeStopWebhook(parsedUrl.searchParams.get('stop_hook') || '');
+    if (hook) stopWebhookUrl = hook;
+  } catch {
+    // Ignore malformed query
+  }
+
+  socket.setNoDelay(true);
+  socket.setKeepAlive(true, 15000);
 
   const accept = crypto
     .createHash('sha1')
@@ -115,34 +412,48 @@ server.on('upgrade', (req, socket) => {
     ].join('\r\n')
   );
 
-  console.log('[WS] Browser connected -> opening ADB tunnel');
+  activeClients += 1;
+  cancelStopTimers();
+  stoppingNow = false;
+  console.log(`[WS] Browser connected (active=${activeClients}) -> opening low-latency ADB tunnel`);
+
   const adbSocket = net.createConnection({ host: ADB_HOST, port: ADB_PORT });
+  adbSocket.setNoDelay(true);
+  adbSocket.setKeepAlive(true, 15000);
+
   let buffer = Buffer.alloc(0);
   let pingTimer = null;
+  let cleanedUp = false;
 
   const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    activeClients = Math.max(0, activeClients - 1);
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
     }
     if (!socket.destroyed) socket.destroy();
     if (!adbSocket.destroyed) adbSocket.destroy();
+    console.log(`[WS] Tunnel closed (active=${activeClients})`);
+    if (activeClients === 0) {
+      scheduleIdleStop('last client disconnected', idleStopSec);
+    }
   };
 
   pingTimer = setInterval(() => {
     if (!socket.destroyed) {
-      socket.write(encodeWsFrame(0x09, Buffer.alloc(0)));
+      writeWsFrame(socket, 0x09, Buffer.alloc(0));
     }
-  }, 25000);
+  }, 20000);
 
   adbSocket.on('connect', () => {
-    console.log(`[ADB] Connected to ${ADB_HOST}:${ADB_PORT}`);
+    adbSocket.setNoDelay(true);
+    console.log(`[ADB] Connected to ${ADB_HOST}:${ADB_PORT} (TCP_NODELAY)`);
   });
 
   adbSocket.on('data', (chunk) => {
-    if (!socket.destroyed) {
-      socket.write(encodeWsFrame(0x02, chunk));
-    }
+    writeWsFrame(socket, 0x02, chunk);
   });
 
   adbSocket.on('error', (err) => {
@@ -150,15 +461,12 @@ server.on('upgrade', (req, socket) => {
     cleanup();
   });
 
-  adbSocket.on('close', () => {
-    console.log('[ADB] Tunnel closed');
-    cleanup();
-  });
+  adbSocket.on('close', cleanup);
   socket.on('error', cleanup);
   socket.on('close', cleanup);
 
   socket.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
+    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
 
     while (buffer.length >= 2) {
       const firstByte = buffer[0];
@@ -188,18 +496,16 @@ server.on('upgrade', (req, socket) => {
       buffer = buffer.subarray(offset + payloadLen);
 
       if (maskKey) {
-        for (let i = 0; i < payload.length; i++) {
-          payload[i] ^= maskKey[i % 4];
-        }
+        unmaskInPlace(payload, maskKey);
       }
 
       if (opcode === 0x08) {
-        socket.write(encodeWsFrame(0x08, Buffer.alloc(0)));
+        writeWsFrame(socket, 0x08, Buffer.alloc(0));
         cleanup();
         return;
       }
       if (opcode === 0x09) {
-        socket.write(encodeWsFrame(0x0a, payload));
+        writeWsFrame(socket, 0x0a, payload);
         continue;
       }
       if (opcode === 0x02 || opcode === 0x01 || opcode === 0x00) {
@@ -212,6 +518,10 @@ server.on('upgrade', (req, socket) => {
 });
 
 server.listen(PORT, BIND_HOST, () => {
-  console.log(`DroidPocket ADB WebSocket bridge listening on :${PORT} -> ${ADB_HOST}:${ADB_PORT}`);
-  if (!TOKEN) console.warn('WARNING: BRIDGE_TOKEN is not set - anyone with the URL can control the device.');
+  console.log(
+    `DroidPocket ADB WebSocket bridge listening on :${PORT} -> ${ADB_HOST}:${ADB_PORT} (autoStop=${autoStopEnabled ? `${idleStopSec}s` : 'off'})`
+  );
+  if (!TOKEN) {
+    console.warn('WARNING: BRIDGE_TOKEN is not set - anyone with the URL can control the device.');
+  }
 });
