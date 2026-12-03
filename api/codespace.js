@@ -222,6 +222,12 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
     `${GH_API}/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=6`,
     { headers: ghHeaders(pat) }
   );
+  if (runsRes.status === 403) {
+    const needed = runsRes.headers.get('x-accepted-github-permissions') || 'actions=write';
+    throw new Error(
+      `GitHub 403 Forbidden: your GITHUB_PAT in Vercel is missing permission (${needed}). Generate a token at github.com/settings/tokens/new?description=DroidPocket&scopes=repo,workflow,codespace (or grant Repository -> Actions: Read & write on a fine-grained PAT), update GITHUB_PAT in Vercel, and redeploy.`
+    );
+  }
   if (!runsRes.ok) {
     const errBody = await runsRes.json().catch(() => ({}));
     if (runsRes.status === 404) {
@@ -340,6 +346,19 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
           codespaceName: `${repo} (Actions)`,
           defaultBridgeUrl: '',
           message: `Dispatched free 4-core Android 16 + Google Play runner on ${repo} (${ref}).`,
+        },
+      };
+    }
+
+    if (dispRes.status === 403) {
+      const needed = dispRes.headers.get('x-accepted-github-permissions') || 'actions=write';
+      return {
+        status: 403,
+        payload: {
+          ok: false,
+          backend: 'actions',
+          action: 'start',
+          message: `GitHub 403 Forbidden: your GITHUB_PAT in Vercel needs "${needed}". Create a token at github.com/settings/tokens/new?description=DroidPocket&scopes=repo,workflow,codespace, update GITHUB_PAT in Vercel, and redeploy.`,
         },
       };
     }
@@ -542,6 +561,20 @@ async function handleCodespaceBackend(pat, cs, action) {
           codespaceName: name,
           defaultBridgeUrl,
           message: 'Codespace is busy transitioning; retrying shortly.',
+        },
+      };
+    }
+    if (r.status === 403) {
+      const needed =
+        r.headers.get('x-accepted-github-permissions') || 'codespaces_lifecycle_admin=write';
+      return {
+        status: 403,
+        payload: {
+          ok: false,
+          backend: 'codespaces',
+          action: 'start',
+          codespaceName: name,
+          message: `GitHub 403 Forbidden on Codespace "${name}": your GITHUB_PAT in Vercel is missing "${needed}". Under GitHub token Account permissions, enable BOTH "Codespaces" AND "Codespaces lifecycle admin: Read & write" (or create a classic token with repo, workflow, codespace scopes), update GITHUB_PAT in Vercel, and redeploy.`,
         },
       };
     }
@@ -750,11 +783,25 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
       return;
     }
 
-    // "auto" mode: use Codespace if one exists, otherwise automatically use GitHub Actions runner!
+    // "auto" mode: try Codespace first if one exists; if Codespace returns 403 (missing lifecycle permission),
+    // automatically fall back to GitHub Actions runner before reporting an error!
     const cs = await resolveCodespace(GITHUB_PAT, CODESPACE_NAME, GITHUB_REPO).catch(() => null);
     if (cs) {
-      const out = await handleCodespaceBackend(GITHUB_PAT, cs, action);
-      respond(out.status, attachStopToken(out.payload));
+      const csOut = await handleCodespaceBackend(GITHUB_PAT, cs, action);
+      if (csOut.status !== 403) {
+        respond(csOut.status, attachStopToken(csOut.payload));
+        return;
+      }
+      try {
+        const actOut = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
+        if (actOut.status < 400) {
+          respond(actOut.status, attachStopToken(actOut.payload));
+          return;
+        }
+      } catch {
+        // Return the clear Codespace 403 message below
+      }
+      respond(csOut.status, csOut.payload);
       return;
     }
 
