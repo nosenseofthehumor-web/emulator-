@@ -469,7 +469,7 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1
   if [ "${USE_CLOUDFLARED:-0}" = "1" ] && [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ]; then
     pkill -f "cloudflared tunnel" 2>/dev/null || true
     : > /tmp/cloudflared.log
-    env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
+    env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
   fi
 fi
 
@@ -493,7 +493,7 @@ fi
 
 # Collect the already-started Cloudflare Quick Tunnel URL
 if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
-  for _ in $(seq 1 25); do
+  for i in $(seq 1 60); do
     CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)
     if [ -n "$CF_URL" ]; then
       echo "$CF_URL" > /tmp/droidpocket-tunnel-base.txt
@@ -508,6 +508,11 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
       fi
       echo "=================================================================="
       break
+    fi
+    if [ "$i" -eq 25 ]; then
+      pkill -f "cloudflared tunnel" 2>/dev/null || true
+      : > /tmp/cloudflared.log
+      env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
     fi
     sleep 0.5
   done
