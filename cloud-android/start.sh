@@ -120,28 +120,27 @@ start_kvm_android16() {
   SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
   AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
 
-  if [ ! -x "$SDKMANAGER" ]; then
-    echo "  Downloading lightweight official Google Android Command-Line Tools..."
-    TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
-    curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
-    rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest" "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools"
-    unzip -q "$TMP_ZIP" -d "$ANDROID_SDK_ROOT/cmdline-tools"
-    mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-    rm -f "$TMP_ZIP"
-  fi
-
-  yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
-
-  # Check if an Android 16 system image is already installed locally
   INSTALLED_IMG=$(find "$ANDROID_SDK_ROOT/system-images" -maxdepth 4 -name "system.img" 2>/dev/null | grep "android-${ANDROID_API}" | sort -r | head -n1 || true)
   if [ -n "$INSTALLED_IMG" ]; then
     SYS_PKG=$(dirname "$INSTALLED_IMG" | sed "s|$ANDROID_SDK_ROOT/||; s|/|;|g")
     echo "  Found cached Android ${ANDROID_VERSION} system image: $SYS_PKG"
     if [ ! -f "$ANDROID_SDK_ROOT/emulator/.droidpocket_a${ANDROID_API}_emu_ok" ]; then
       echo "  Ensuring latest Android ${ANDROID_VERSION}-compatible emulator & platform-tools..."
+      (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
       (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "emulator"
     fi
   else
+    if [ ! -x "$SDKMANAGER" ]; then
+      echo "  Downloading lightweight official Google Android Command-Line Tools..."
+      TMP_ZIP="$(mktemp /tmp/cmdline-tools.XXXXXX.zip)"
+      curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+      rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest" "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools"
+      unzip -q "$TMP_ZIP" -d "$ANDROID_SDK_ROOT/cmdline-tools"
+      mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+      rm -f "$TMP_ZIP"
+    fi
+    (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
     echo "  Resolving official Android ${ANDROID_VERSION} (API ${ANDROID_API}) Google Play system image..."
     CPU_ABI="x86_64"
     [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CPU_ABI="arm64-v8a"
@@ -226,11 +225,16 @@ EOF
 
   SNAP_NAME="droidpocket_fastboot"
   SNAP_DIR="$AVD_DIR/snapshots/$SNAP_NAME"
-  if [ -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] && [ -d "$SNAP_DIR" ]; then
-    echo "[2/3] Fast Boot: restoring saved Android ${ANDROID_VERSION} snapshot (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
+  RESTORING_SNAP=0
+  if [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ] && [ -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] && [ -d "$SNAP_DIR" ]; then
+    echo "[2/3] Instant Fast-Boot: restoring settled Android ${ANDROID_VERSION} RAM snapshot (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
     SNAP_ARGS="-snapshot $SNAP_NAME -no-snapshot-save"
-  else
+    RESTORING_SNAP=1
+  elif [ "${SAVE_SNAPSHOT:-1}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; then
     rm -rf "$SNAP_DIR" "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" 2>/dev/null || true
+    echo "[2/3] Cold Booting Android ${ANDROID_VERSION} to build reusable Quickboot snapshot (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
+    SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
+  else
     echo "[2/3] Cold Booting Android ${ANDROID_VERSION} (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
     SNAP_ARGS="-no-snapshot"
   fi
@@ -263,6 +267,10 @@ EOF
       -no-audio \
       -no-boot-anim \
       -no-metrics \
+      -no-passive-gps \
+      -camera-back none \
+      -camera-front none \
+      -skip-adb-auth \
       $SNAP_ARGS \
       -gpu "$gpu" \
       -memory "$EMU_RAM" \
@@ -273,31 +281,37 @@ EOF
   }
 
   launch_emu "$GPU_MODE"
-  sleep 5
+  sleep 1
   if ! kill -0 "$EMU_PID" 2>/dev/null && [ "$GPU_MODE" != "swiftshader_indirect" ]; then
     echo "  GPU mode '$GPU_MODE' exited early; retrying with 'swiftshader_indirect'..."
     find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
     launch_emu "swiftshader_indirect"
   fi
 
-  echo "  Waiting for Android ${ANDROID_VERSION} to finish booting..."
+  echo "  Waiting for Android ${ANDROID_VERSION} to become ready..."
   BOOTED=0
-  for i in $(seq 1 150); do
+  MAX_ITERS=160
+  SLEEP_SEC="2"
+  if [ "$RESTORING_SNAP" -eq 1 ]; then
+    MAX_ITERS=180
+    SLEEP_SEC="0.5"
+  fi
+  for i in $(seq 1 "$MAX_ITERS"); do
     if ! kill -0 "$EMU_PID" 2>/dev/null; then
       echo "ERROR: Android emulator exited unexpectedly. Last logs:"
       tail -n 50 "$EMU_LOG" || true
       [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-boot::Emulator exited early: $(tail -n 3 "$EMU_LOG" | tr '\n' ' ')"
       exit 1
     fi
-    STATE=$(timeout 4 "$ADB_BIN" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ' || true)
+    STATE=$(timeout 3 "$ADB_BIN" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ' || true)
     if [ "$STATE" = "1" ]; then
       BOOTED=1
       break
     fi
-    if [ $(( i % 5 )) -eq 1 ]; then
-      echo "  [$i/150] booting Android ${ANDROID_VERSION}..."
+    if [ $(( i % 8 )) -eq 1 ]; then
+      echo "  [$i/$MAX_ITERS] booting Android ${ANDROID_VERSION}..."
     fi
-    sleep 2
+    sleep "$SLEEP_SEC"
   done
 
   if [ "$BOOTED" -ne 1 ]; then
@@ -309,20 +323,45 @@ EOF
   fi
 
   SERIAL="emulator-5554"
-  "$ADB_BIN" -s "$SERIAL" shell input keyevent 82 >/dev/null 2>&1 || true
-  echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
-  apply_fast_android_settings "$ADB_BIN" "$SERIAL"
+  if [ "$RESTORING_SNAP" -eq 0 ]; then
+    # Wait for boot animation & System UI to settle cleanly before tuning or saving snapshot
+    for _ in $(seq 1 20); do
+      ANIM=$(timeout 3 "$ADB_BIN" -s "$SERIAL" shell getprop init.svc.bootanim 2>/dev/null | tr -d '\r\n ' || true)
+      [ "$ANIM" = "stopped" ] && break
+      sleep 1
+    done
+    "$ADB_BIN" -s "$SERIAL" shell input keyevent 82 >/dev/null 2>&1 || true
+    echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
+    apply_fast_android_settings "$ADB_BIN" "$SERIAL"
+  else
+    echo "  Android ${ANDROID_VERSION} snapshot restored in seconds!"
+  fi
 
-  if [ "${SAVE_SNAPSHOT:-1}" = "1" ] && [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then
-    echo "  Saving Quickboot snapshot (makes future wakes boot in ~8-12 seconds)..."
-    sleep 6
+  if { [ "${SAVE_SNAPSHOT:-1}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; } && [ ! -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ]; then
+    echo "  Settling System UI & saving clean Quickboot RAM snapshot..."
+    sleep 10
+    "$ADB_BIN" -s "$SERIAL" shell input keyevent 3 >/dev/null 2>&1 || true
+    sleep 2
     SNAP_OUT=$(timeout 120 "$ADB_BIN" -s emulator-5554 emu avd snapshot save "$SNAP_NAME" 2>&1 || true)
     if echo "$SNAP_OUT" | grep -q "OK"; then
       touch "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
-      echo "  Snapshot saved!"
+      echo "  Quickboot snapshot saved!"
     else
       echo "  Snapshot note: ${SNAP_OUT:-skipped}"
     fi
+  fi
+
+  if [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; then
+    echo "  Cleanly shutting down QEMU to seal cached Quickboot snapshot..."
+    "$ADB_BIN" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+      kill -0 "$EMU_PID" 2>/dev/null || break
+      sleep 1
+    done
+    find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
+    "$ADB_BIN" kill-server >/dev/null 2>&1 || true
+    echo "  Clean Quickboot snapshot sealed!"
+    exit 0
   fi
 
   # Release local adb-server lock on 127.0.0.1:5555 so browser WebADB connects directly with 0 contention
@@ -401,6 +440,28 @@ EOF
   ' >/dev/null 2>&1 || true
 }
 
+# Ensure & pre-start Cloudflare Quick Tunnel IN PARALLEL before Android boots (saves ~8-12s!)
+CACHED_CF="/usr/local/lib/android/sdk/cloudflared"
+if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1" ]; then
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    if [ -x "$CACHED_CF" ]; then
+      sudo cp "$CACHED_CF" /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
+    else
+      echo "Installing cloudflared quick tunnel binary..."
+      CF_ARCH="amd64"
+      [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CF_ARCH="arm64"
+      sudo curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" \
+        -o /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
+      [ -d /usr/local/lib/android/sdk ] && cp /usr/local/bin/cloudflared "$CACHED_CF" 2>/dev/null || true
+    fi
+  fi
+  if [ "${USE_CLOUDFLARED:-0}" = "1" ] && [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ]; then
+    pkill -f "cloudflared tunnel" 2>/dev/null || true
+    : > /tmp/cloudflared.log
+    env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
+  fi
+fi
+
 # Prefer native KVM on x86_64 (gives official certified Android 16 Play Store + ARM64 app translation);
 # prefer Redroid Binder on ARM64 (Oracle Always-Free ARM) or when KVM isn't exposed.
 if [ "$HAS_KVM" -eq 1 ] && [ "${FORCE_REDROID:-0}" != "1" ] && [ "$ARCH" = "x86_64" ]; then
@@ -419,17 +480,8 @@ else
   exit 1
 fi
 
-# Optional zero-signup Cloudflare Quick Tunnel when USE_CLOUDFLARED=1
+# Collect the already-started Cloudflare Quick Tunnel URL
 if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
-  if ! command -v cloudflared >/dev/null 2>&1; then
-    echo "Installing cloudflared quick tunnel binary..."
-    CF_ARCH="amd64"
-    [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && CF_ARCH="arm64"
-    sudo curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" \
-      -o /usr/local/bin/cloudflared && sudo chmod +x /usr/local/bin/cloudflared
-  fi
-  pkill -f "cloudflared tunnel" 2>/dev/null || true
-  env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
   for _ in $(seq 1 25); do
     CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)
     if [ -n "$CF_URL" ]; then
@@ -446,7 +498,7 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
       echo "=================================================================="
       break
     fi
-    sleep 1
+    sleep 0.5
   done
 fi
 

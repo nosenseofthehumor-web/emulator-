@@ -1,4 +1,4 @@
-export type AutoStopPolicy = 'smart' | 'instant' | 'manual';
+export type AutoStopPolicy = 'warm' | 'smart' | 'instant' | 'manual';
 export type CloudBackendMode = 'auto' | 'actions' | 'codespaces';
 
 export interface CodespaceStatusPayload {
@@ -61,11 +61,11 @@ export function saveCloudBackendMode(mode: CloudBackendMode): void {
 export function loadAutoStopPolicy(): AutoStopPolicy {
   try {
     const raw = localStorage.getItem(AUTO_STOP_POLICY_KEY);
-    if (raw === 'smart' || raw === 'instant' || raw === 'manual') return raw;
+    if (raw === 'warm' || raw === 'smart' || raw === 'instant' || raw === 'manual') return raw;
   } catch {
     // Ignore storage errors
   }
-  return 'smart';
+  return 'warm';
 }
 
 export function saveAutoStopPolicy(policy: AutoStopPolicy): void {
@@ -198,9 +198,11 @@ export async function syncBridgeLifecycle(
   const target = new URL('/lifecycle', parsed.baseUrl);
   if (parsed.token) target.searchParams.set('token', parsed.token);
 
+  const idleSec =
+    policy === 'instant' ? 15 : policy === 'smart' ? 45 : 1800;
   const body = JSON.stringify({
     autoStopEnabled: policy !== 'manual',
-    idleStopSec: policy === 'instant' ? 15 : 45,
+    idleStopSec: idleSec,
     stopWebhookUrl: buildStopWebhookUrl(wakeKey, extra?.backend || loadCloudBackendMode()),
     ...extra,
   });

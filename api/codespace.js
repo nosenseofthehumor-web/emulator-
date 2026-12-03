@@ -319,6 +319,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
     const repoInfo = repoRes.ok ? await repoRes.json().catch(() => ({})) : {};
     const ref = process.env.GITHUB_REF_NAME || repoInfo.default_branch || 'main';
     const { pubHex } = deriveKeyPairFromSecret(secretSeed);
+    const defaultWarmSec = repoInfo.private ? '900' : '2700';
 
     const dispRes = await fetch(
       `${GH_API}/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`,
@@ -329,7 +330,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
           ref,
           inputs: {
             pub_key: pubHex,
-            idle_stop_sec: '45',
+            idle_stop_sec: defaultWarmSec,
           },
         }),
       }
