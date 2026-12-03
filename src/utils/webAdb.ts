@@ -1,9 +1,11 @@
 import {
   Adb,
+  type AdbCredentialStore,
   AdbDaemonTransport,
   type AdbFrameBuffer,
   AdbPacket,
   AdbPacketSerializeStream,
+  type AdbPrivateKey,
 } from '@yume-chan/adb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import { AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
@@ -286,7 +288,46 @@ export async function connectRemoteWsAdb(
   );
 
   onStep?.('Authenticating ADB over WebSocket...');
-  const credentialStore = new AdbWebCredentialStore('DroidPocket');
+  const webStore = new AdbWebCredentialStore('DroidPocket');
+  let pretrustedKey: AdbPrivateKey | null = null;
+  try {
+    const keyUrl = new URL(
+      wsUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://')
+    );
+    keyUrl.pathname = '/adbkey';
+    keyUrl.searchParams.delete('stop_hook');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const keyRes = await fetch(keyUrl.toString(), {
+      mode: 'cors',
+      credentials: 'omit',
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(timer));
+    if (keyRes.ok) {
+      const keyJson = (await keyRes.json()) as { ok?: boolean; pkcs8?: string };
+      if (keyJson.ok && keyJson.pkcs8) {
+        const bin = atob(keyJson.pkcs8);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        pretrustedKey = { buffer: bytes, name: 'droidpocket-cloud@host' };
+      }
+    }
+  } catch {
+    // Fallback to browser IndexedDB ADB key store
+  }
+
+  const credentialStore: AdbCredentialStore = pretrustedKey
+    ? {
+        generateKey: () => webStore.generateKey(),
+        async *iterateKeys() {
+          yield pretrustedKey;
+          for await (const k of webStore.iterateKeys()) {
+            yield k;
+          }
+        },
+      }
+    : webStore;
+
   const serial = new URL(wsUrl).host;
   const transport = await AdbDaemonTransport.authenticate({
     serial,

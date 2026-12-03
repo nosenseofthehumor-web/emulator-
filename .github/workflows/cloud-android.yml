@@ -23,10 +23,15 @@ jobs:
   android16:
     name: Android 16 + Google Play (KVM)
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Grant write access to Android SDK directory before cache restore
+        run: |
+          sudo mkdir -p /usr/local/lib/android/sdk
+          sudo chown -R "$(id -u):$(id -g)" /usr/local/lib/android/sdk
 
       - name: Cache Android 16 SDK & Google Play system image
         uses: actions/cache@v4
@@ -37,14 +42,16 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36
           key: droidpocket-sdk-a36-playstore-v2
 
-      - name: Restore persistent AVD user data (Private repos only)
+      - name: Restore persistent AVD user data & paired ADB keys (Private repos only)
         if: github.event.repository.private == true
         uses: actions/cache@v4
         with:
-          path: ~/.droidpocket-android/avd
-          key: droidpocket-avd-a36-${{ github.run_id }}
+          path: |
+            ~/.droidpocket-android/avd
+            ~/.android
+          key: droidpocket-avd-keys-a36-${{ github.run_id }}
           restore-keys: |
-            droidpocket-avd-a36-
+            droidpocket-avd-keys-a36-
 
       - name: Boot Android 16 + Google Play + Cloudflare HTTPS Tunnel
         env:
