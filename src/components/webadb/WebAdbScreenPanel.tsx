@@ -1162,9 +1162,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                       onChange={(e) => onChangeAutoStopPolicy(e.target.value as AutoStopPolicy)}
                       className="w-full px-3 py-2 rounded-xl text-xs bg-slate-900 border border-slate-800 text-slate-100 outline-none focus:border-emerald-500"
                     >
-                      <option value="smart">Auto-Stop VM (45s grace · reload-safe)</option>
-                      <option value="instant">Auto-Stop VM Immediately on Close</option>
-                      <option value="manual">Keep Running (24/7 Oracle / Manual)</option>
+                      <option value="warm">Warm Standby (30m hot · &lt;1s reconnect)</option>
+                      <option value="smart">Auto-Stop Fast (45s grace · saves quota)</option>
+                      <option value="instant">Auto-Stop Immediately on Close</option>
+                      <option value="manual">Keep Running (Up to 5.5h Session)</option>
                     </select>
                   </div>
                 ) : (

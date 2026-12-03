@@ -435,7 +435,7 @@ export default function App() {
           const label =
             resolvedBackend === 'actions' ? 'GitHub Actions 4-Core KVM' : 'Codespace';
           setAdbStep(`Booting Android 16 on ${label} (${currentCsState || 'Starting'})... ${mm}:${ss}`);
-          await new Promise((r) => setTimeout(r, 5_000));
+          await new Promise((r) => setTimeout(r, 2_500));
         }
 
         if (!connectAbortRef.current) {
@@ -502,10 +502,11 @@ export default function App() {
         }
         sendCodespaceStopBeacon(wakeKey, backend);
       } else if (savedWs) {
-        // Smart mode: bridge.mjs waits 45s (so browser reloads reconnect instantly) then stops cleanly
+        // Warm mode keeps VM hot for 30 min (<1s reconnect); Smart mode stops after 45s
+        const graceSec = policy === 'warm' ? 1800 : 45;
         void syncBridgeLifecycle(savedWs, wakeKey, policy, {
           action: 'client-closing',
-          graceSec: 45,
+          graceSec,
           backend,
         });
       }
