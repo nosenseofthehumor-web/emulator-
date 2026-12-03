@@ -157,6 +157,51 @@ async function resolveActionsRepo(pat) {
   return match.full_name;
 }
 
+// Friendly progress for the 2-4 minute cold start, so the UI can say
+// "Restoring pre-booted Android 16..." instead of a bare "Booting".
+const STEP_LABELS = [
+  ['Join tailnet', 'Joining your Tailscale tailnet\u2026'],
+  ['Reclaim Runner SSD Space', 'Freeing runner disk space\u2026'],
+  ['Restore Pre-Booted Android 16', 'Downloading the Android 16 snapshot (~85 MB/s)\u2026'],
+  ['Build & Seal Clean Quickboot', 'First run: baking the snapshot (~3 min, one time only)\u2026'],
+  ['Save Clean Quickboot Snapshot', 'Saving the snapshot for instant future starts\u2026'],
+  ['Boot Android 16 from Snapshot', 'Restoring pre-booted Android 16 + Play Store\u2026'],
+  ['Publish encrypted tunnel endpoint', 'Opening the encrypted tunnel\u2026'],
+  ['Run ADB WebSocket Bridge', 'Bridge is live'],
+];
+const progressCache = new Map();
+
+async function readRunProgress(pat, repo, runId) {
+  const cached = progressCache.get(runId);
+  if (cached && Date.now() - cached.at < 8000) return cached.value;
+  let value = null;
+  try {
+    const res = await fetch(`${GH_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=3`, {
+      headers: ghHeaders(pat),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const steps = data.jobs?.[0]?.steps || [];
+      const current = steps.find((st) => st.status === 'in_progress');
+      if (current) {
+        const hit = STEP_LABELS.find(([prefix]) => current.name.startsWith(prefix));
+        const done = steps.filter((st) => st.conclusion === 'success').length;
+        value = {
+          step: current.name,
+          label: hit ? hit[1] : current.name,
+          done,
+          total: steps.length,
+        };
+      }
+    }
+  } catch {
+    value = null;
+  }
+  progressCache.set(runId, { at: Date.now(), value });
+  if (progressCache.size > 40) progressCache.clear();
+  return value;
+}
+
 async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
   // Fast path (~80ms pure GitHub JSON API): read X25519-encrypted check-run annotation
   try {
@@ -271,6 +316,10 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
       : activeRun.status === 'in_progress'
         ? 'Booting'
         : 'Queued';
+    const progress =
+      !tunnelUrl && activeRun.status === 'in_progress'
+        ? await readRunProgress(pat, repo, activeRun.id)
+        : null;
     return {
       status: 200,
       payload: {
@@ -279,6 +328,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
         backend: 'actions',
         action: 'status',
         state,
+        ...(progress ? { progress } : {}),
         runId: activeRun.id,
         codespaceName: `${repo}#${activeRun.run_number || activeRun.id}`,
         defaultBridgeUrl: tunnelUrl,

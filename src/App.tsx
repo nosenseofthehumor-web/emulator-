@@ -333,7 +333,7 @@ export default function App() {
           }
           setCodespaceState(
             resolvedBackend === 'actions'
-              ? `Actions · ${currentCsState || 'Idle'}`
+              ? `Actions · ${statusRes.data.progress?.label || currentCsState || 'Idle'}`
               : currentCsState || null
           );
           if (

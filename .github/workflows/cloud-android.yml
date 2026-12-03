@@ -45,7 +45,8 @@ jobs:
         if: ${{ env.TAILSCALE_AUTHKEY != '' }}
         run: |
           set -uo pipefail
-          curl -fsSL https://tailscale.com/install.sh | sh
+          timeout 180 bash -c 'curl -fsSL https://tailscale.com/install.sh | sh' || {
+            echo "::warning title=droidpocket-ts::tailscale install failed - falling back to cloudflared"; exit 0; }
           sudo mkdir -p /var/lib/tailscale
           if ! pgrep -x tailscaled >/dev/null 2>&1; then
             sudo nohup tailscaled --tun=userspace-networking \
@@ -55,9 +56,9 @@ jobs:
             sudo tailscale status >/dev/null 2>&1 && break
             sleep 1
           done
-          sudo tailscale up --authkey="${TAILSCALE_AUTHKEY}" \
+          sudo timeout 90 tailscale up --authkey="${TAILSCALE_AUTHKEY}" \
             --hostname="${TS_HOSTNAME}" --accept-dns=false || true
-          sudo tailscale funnel --bg 7860 \
+          sudo timeout 120 tailscale funnel --bg 7860 \
             || echo "::warning title=droidpocket-ts::Funnel failed - enable HTTPS certificates and Funnel for this node in the Tailscale admin console"
           # Only trust the name once the node is actually connected, otherwise a
           # half-registered node would publish a hostname that serves nothing.
