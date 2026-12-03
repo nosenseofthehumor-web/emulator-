@@ -684,8 +684,14 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
   const body = await parseBody(req);
   const query = req.query || {};
   const action = String(forcedAction || query.action || body.action || 'status').toLowerCase();
+  // A backend pinned in Vercel (BACKEND_MODE=actions|codespaces) is the source of
+  // truth: a stale "codespaces" choice cached in the browser's localStorage used
+  // to override it and send people down the 20-minute Codespaces path.
+  const configuredBackend = String(process.env.BACKEND_MODE || 'auto').toLowerCase().trim();
+  const pinnedBackend =
+    configuredBackend === 'actions' || configuredBackend === 'codespaces' ? configuredBackend : '';
   const requestedBackend = String(
-    query.backend || body.backend || process.env.BACKEND_MODE || 'auto'
+    pinnedBackend || query.backend || body.backend || configuredBackend || 'auto'
   ).toLowerCase();
 
   const wantsJson =
@@ -759,7 +765,15 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
   }
 
   const attachStopToken = (payload) =>
-    payload && payload.ok ? { ...payload, stopToken: stopSig } : payload;
+    payload && payload.ok
+      ? {
+          ...payload,
+          stopToken: stopSig,
+          ...(pinnedBackend && payload.backend !== pinnedBackend
+            ? { backend: pinnedBackend, backendOverride: pinnedBackend }
+            : {}),
+        }
+      : payload;
 
   try {
     if (requestedBackend === 'actions') {

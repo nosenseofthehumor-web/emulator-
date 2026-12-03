@@ -6,6 +6,8 @@ export interface CodespaceStatusPayload {
   configured?: boolean;
   requiresKey?: boolean;
   backend?: 'actions' | 'codespaces';
+  /** Set when Vercel pins BACKEND_MODE and overrode the request. */
+  backendOverride?: 'actions' | 'codespaces';
   action?: string;
   state?: string;
   runId?: number;
