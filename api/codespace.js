@@ -680,48 +680,57 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
     return;
   }
 
-  const providedKey = String(query.key || req.headers?.['x-wake-key'] || body.key || '').trim();
+  const secretSeed = (WAKE_SECRET || allowedOrigin || GITHUB_PAT).trim();
+  const stopSig = crypto
+    .createHmac('sha256', secretSeed)
+    .update('droidpocket-stop-v1')
+    .digest('hex')
+    .slice(0, 32);
 
-  if (WAKE_SECRET) {
-    if (!sameSecret(providedKey, WAKE_SECRET.trim())) {
+  const providedKey = String(query.key || req.headers?.['x-wake-key'] || body.key || '').trim();
+  const providedStopSig = String(query.stop_sig || body.stop_sig || '').trim();
+
+  const secFetch = String(req.headers?.['sec-fetch-site'] || '');
+  const referer = String(req.headers?.referer || '');
+  const hostHeader = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '');
+  const expectedHost = allowedOrigin ? new URL(allowedOrigin).host : '';
+
+  const keyValid = Boolean(WAKE_SECRET && sameSecret(providedKey, WAKE_SECRET.trim()));
+  const stopSigValid =
+    (action === 'stop' || action === 'sleep') && sameSecret(providedStopSig, stopSig);
+  const sameOriginAllowed =
+    Boolean(allowedOrigin) &&
+    secFetch === 'same-origin' &&
+    (reqOrigin === allowedOrigin ||
+      referer.startsWith(`${allowedOrigin}/`) ||
+      referer === allowedOrigin ||
+      (expectedHost && hostHeader === expectedHost));
+
+  if (!keyValid && !stopSigValid && !sameOriginAllowed) {
+    if (WAKE_SECRET || allowedOrigin) {
       respond(401, {
         ok: false,
         configured: true,
-        requiresKey: true,
-        message: 'Unauthorized: missing or invalid WAKE_SECRET key.',
+        requiresKey: Boolean(WAKE_SECRET),
+        message: 'Unauthorized: open from your configured Vercel domain or enter WAKE_SECRET.',
       });
       return;
     }
-  } else if (allowedOrigin) {
-    const secFetch = req.headers?.['sec-fetch-site'] || '';
-    const referer = req.headers?.referer || '';
-    const originMatches =
-      reqOrigin === allowedOrigin ||
-      referer.startsWith(allowedOrigin) ||
-      secFetch === 'same-origin';
-    if (!originMatches) {
-      respond(401, {
-        ok: false,
-        configured: true,
-        message: 'Unauthorized origin. Set WAKE_SECRET or open from ALLOWED_ORIGIN.',
-      });
-      return;
-    }
-  } else {
     respond(500, {
       ok: false,
       configured: false,
-      message: 'Set WAKE_SECRET (recommended) or ALLOWED_ORIGIN in Vercel Environment Variables.',
+      message: 'Set WAKE_SECRET or ALLOWED_ORIGIN in Vercel Environment Variables.',
     });
     return;
   }
 
-  const secretSeed = (WAKE_SECRET || allowedOrigin || GITHUB_PAT).trim();
+  const attachStopToken = (payload) =>
+    payload && payload.ok ? { ...payload, stopToken: stopSig } : payload;
 
   try {
     if (requestedBackend === 'actions') {
       const out = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
-      respond(out.status, out.payload);
+      respond(out.status, attachStopToken(out.payload));
       return;
     }
 
@@ -737,7 +746,7 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
         return;
       }
       const out = await handleCodespaceBackend(GITHUB_PAT, cs, action);
-      respond(out.status, out.payload);
+      respond(out.status, attachStopToken(out.payload));
       return;
     }
 
@@ -745,12 +754,12 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
     const cs = await resolveCodespace(GITHUB_PAT, CODESPACE_NAME, GITHUB_REPO).catch(() => null);
     if (cs) {
       const out = await handleCodespaceBackend(GITHUB_PAT, cs, action);
-      respond(out.status, out.payload);
+      respond(out.status, attachStopToken(out.payload));
       return;
     }
 
     const out = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
-    respond(out.status, out.payload);
+    respond(out.status, attachStopToken(out.payload));
   } catch (err) {
     respond(500, {
       ok: false,

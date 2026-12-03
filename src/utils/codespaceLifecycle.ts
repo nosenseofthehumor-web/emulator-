@@ -12,6 +12,7 @@ export interface CodespaceStatusPayload {
   retryAfterSec?: number;
   codespaceName?: string;
   defaultBridgeUrl?: string;
+  stopToken?: string;
   machine?: string;
   message?: string;
 }
@@ -19,7 +20,25 @@ export interface CodespaceStatusPayload {
 const TAB_STORAGE_KEY = 'droidpocket_open_tabs_v1';
 const AUTO_STOP_POLICY_KEY = 'droidpocket_autostop_policy_v1';
 const CLOUD_BACKEND_MODE_KEY = 'droidpocket_cloud_backend_v1';
+const STOP_TOKEN_KEY = 'droidpocket_stop_token_v1';
 const TAB_TTL_MS = 18_000;
+
+function getSavedStopToken(): string {
+  try {
+    return sessionStorage.getItem(STOP_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveStopToken(tok?: string): void {
+  if (!tok) return;
+  try {
+    sessionStorage.setItem(STOP_TOKEN_KEY, tok);
+  } catch {
+    // Ignore
+  }
+}
 
 export function loadCloudBackendMode(): CloudBackendMode {
   try {
@@ -65,6 +84,8 @@ function lifecycleUrl(
   const params = new URLSearchParams({ action, format: 'json', backend });
   const trimmed = wakeKey.trim();
   if (trimmed) params.set('key', trimmed);
+  const stopTok = getSavedStopToken();
+  if (action === 'stop' && stopTok) params.set('stop_sig', stopTok);
   return `/api/codespace?${params.toString()}`;
 }
 
@@ -78,6 +99,8 @@ export function buildStopWebhookUrl(
   const params = new URLSearchParams({ format: 'json', backend });
   const trimmed = wakeKey.trim();
   if (trimmed) params.set('key', trimmed);
+  const stopTok = getSavedStopToken();
+  if (stopTok) params.set('stop_sig', stopTok);
   return `${origin}/api/stop?${params.toString()}`;
 }
 
@@ -107,6 +130,7 @@ export async function callCodespaceApi(
       };
     }
   }
+  if (data.stopToken) saveStopToken(data.stopToken);
   return { httpStatus: res.status, data };
 }
 
@@ -116,7 +140,12 @@ export function sendCodespaceStopBeacon(
   backend: CloudBackendMode = 'auto'
 ): void {
   const url = lifecycleUrl('stop', wakeKey, backend);
-  const payload = JSON.stringify({ action: 'stop', key: wakeKey.trim(), backend });
+  const payload = JSON.stringify({
+    action: 'stop',
+    key: wakeKey.trim(),
+    stop_sig: getSavedStopToken(),
+    backend,
+  });
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       const blob = new Blob([payload], { type: 'application/json' });
