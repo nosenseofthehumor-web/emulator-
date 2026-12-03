@@ -11,8 +11,11 @@
  */
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
 const PORT = Number(process.env.PORT || 7860);
 const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
@@ -288,6 +291,24 @@ const server = http.createServer((req, res) => {
     pathname = new URL(req.url || '/', 'http://bridge').pathname;
   } catch {
     pathname = '/';
+  }
+
+  if (pathname === '/adbkey' && req.method === 'GET') {
+    try {
+      const keyPath = path.join(os.homedir(), '.android', 'adbkey');
+      if (fs.existsSync(keyPath)) {
+        const pem = fs.readFileSync(keyPath, 'utf8');
+        const der = crypto.createPrivateKey(pem).export({ type: 'pkcs8', format: 'der' });
+        res.writeHead(200, { ...commonHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, pkcs8: Buffer.from(der).toString('base64') }));
+        return;
+      }
+    } catch {
+      // Fall through
+    }
+    res.writeHead(404, { ...commonHeaders, 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false }));
+    return;
   }
 
   if (pathname === '/lifecycle' && req.method === 'POST') {

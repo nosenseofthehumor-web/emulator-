@@ -248,6 +248,10 @@ EOF
 
   EMU_LOG="$SDK_BASE/logs/emulator.log"
   : > "$EMU_LOG"
+  mkdir -p "$HOME/.android"
+  if [ ! -f "$HOME/.android/adbkey" ]; then
+    "$ADB_BIN" keygen "$HOME/.android/adbkey" >/dev/null 2>&1 || true
+  fi
   "$ADB_BIN" start-server >/dev/null 2>&1 || true
 
   launch_emu() {
