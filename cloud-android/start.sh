@@ -489,6 +489,29 @@ EOF
   ' >/dev/null 2>&1 || true
 }
 
+# Spawners for the public HTTPS/WSS tunnel that Vercel hands to the browser.
+# Azure-hosted runners have no IPv6 route and throttle QUIC/UDP, so force
+# HTTP/2 over IPv4 -- otherwise cloudflared sits on "Thank you for trying
+# Cloudflare Tunnel" forever and never prints a trycloudflare.com URL.
+cf_spawn() {
+  pkill -f "cloudflared tunnel" 2>/dev/null || true
+  : > /tmp/cloudflared.log
+  env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate \
+    --protocol http2 --edge-ip-version 4 --loglevel info \
+    --url "http://127.0.0.1:7860" </dev/null >> /tmp/cloudflared.log 2>&1 &
+}
+
+# Zero-account fallback tunnel (SSH reverse proxy) if Cloudflare is unreachable.
+lr_spawn() {
+  command -v ssh >/dev/null 2>&1 || return 1
+  pkill -f "localhost.run" 2>/dev/null || true
+  : > /tmp/localhostrun.log
+  env -u RUNNER_TRACKING_ID nohup ssh -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=20 \
+    -o ExitOnForwardFailure=yes -R 80:127.0.0.1:7860 nokey@localhost.run \
+    </dev/null >> /tmp/localhostrun.log 2>&1 &
+}
+
 # Ensure & pre-start Cloudflare Quick Tunnel IN PARALLEL before Android boots (saves ~8-12s!)
 CACHED_CF="$HOME/.droidpocket-android/bin/cloudflared"
 mkdir -p "$HOME/.droidpocket-android/bin"
@@ -506,9 +529,7 @@ if [ "${USE_CLOUDFLARED:-0}" = "1" ] || [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" = "1
     fi
   fi
   if [ "${USE_CLOUDFLARED:-0}" = "1" ] && [ "${BUILD_CLEAN_SNAPSHOT_ONLY:-0}" != "1" ]; then
-    pkill -f "cloudflared tunnel" 2>/dev/null || true
-    : > /tmp/cloudflared.log
-    env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
+    cf_spawn
   fi
 fi
 
@@ -530,37 +551,44 @@ else
   exit 1
 fi
 
-# Collect the already-started Cloudflare Quick Tunnel URL
+# Collect the already-started Cloudflare Quick Tunnel URL (with fallbacks)
 if [ "${USE_CLOUDFLARED:-0}" = "1" ]; then
-  for i in $(seq 1 60); do
+  CF_URL=""
+  for i in $(seq 1 90); do
     CF_URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log 2>/dev/null | head -n1 || true)
-    if [ -n "$CF_URL" ]; then
-      echo "$CF_URL" > /tmp/droidpocket-tunnel-base.txt
-      FULL_URL="${CF_URL}/"
-      [ -n "${BRIDGE_TOKEN:-}" ] && FULL_URL="${CF_URL}/?token=${BRIDGE_TOKEN}"
-      echo "$FULL_URL" > /tmp/droidpocket-url.txt
-      echo "=================================================================="
-      if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
-        echo " Cloudflare HTTPS/WSS Tunnel Ready (encrypted for Vercel handoff)"
-      else
-        echo " Public HTTPS/WSS Bridge URL: $FULL_URL"
-      fi
-      echo "=================================================================="
-      break
-    fi
-    if [ "$i" -eq 25 ]; then
-      pkill -f "cloudflared tunnel" 2>/dev/null || true
-      : > /tmp/cloudflared.log
-      env -u RUNNER_TRACKING_ID nohup cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:7860 </dev/null > /tmp/cloudflared.log 2>&1 &
-    fi
+    [ -n "$CF_URL" ] && break
+    [ "$i" -eq 40 ] && cf_spawn
     sleep 0.5
   done
-  if [ ! -s /tmp/droidpocket-url.txt ]; then
-    echo "ERROR: cloudflared did not report a trycloudflare.com URL:"
-    cat /tmp/cloudflared.log || true
-    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-cf::$(tail -n 4 /tmp/cloudflared.log 2>/dev/null | tr '\n' ' ')"
-    exit 1
+  if [ -z "$CF_URL" ]; then
+    echo "  cloudflared produced no URL in 45s; switching to localhost.run SSH tunnel..."
+    echo "----- cloudflared log -----"
+    tail -n 25 /tmp/cloudflared.log 2>/dev/null || true
+    echo "---------------------------"
+    lr_spawn || true
+    for _ in $(seq 1 90); do
+      CF_URL=$(grep -Eo 'https://[-a-z0-9.]+(lhr\.life|localhost\.run)' /tmp/localhostrun.log 2>/dev/null | head -n1 || true)
+      [ -n "$CF_URL" ] && break
+      sleep 0.5
+    done
+    if [ -z "$CF_URL" ]; then
+      echo "  localhost.run also failed:"
+      tail -n 25 /tmp/localhostrun.log 2>/dev/null || true
+      [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error title=droidpocket-cf::No public tunnel URL (cloudflared + localhost.run both failed)"
+      exit 1
+    fi
   fi
+  echo "$CF_URL" > /tmp/droidpocket-tunnel-base.txt
+  FULL_URL="${CF_URL}/"
+  [ -n "${BRIDGE_TOKEN:-}" ] && FULL_URL="${CF_URL}/?token=${BRIDGE_TOKEN}"
+  echo "$FULL_URL" > /tmp/droidpocket-url.txt
+  echo "=================================================================="
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo " Public HTTPS/WSS Tunnel Ready (encrypted for Vercel handoff)"
+  else
+    echo " Public HTTPS/WSS Bridge URL: $FULL_URL"
+  fi
+  echo "=================================================================="
 fi
 
 if [ "${START_BRIDGE:-1}" = "0" ]; then
