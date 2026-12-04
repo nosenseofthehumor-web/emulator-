@@ -152,7 +152,9 @@ const PRESETS: Record<
   },
   fast: {
     maxSize: 1280,
-    videoBitRate: 5_000_000,
+    // 4.5 Mbps (was 5): ~10% smaller frames transfer faster through the
+    // guest->host handoff, which is the per-frame bottleneck at this size.
+    videoBitRate: 4_500_000,
     // 25 fps cap: the pipeline sustains ~22-25 at this size, so asking for 30
     // makes the encoder overshoot and jitter. Capping at the sustainable rate
     // gives steady pacing instead of bursts. 1s keyframes recover faster from
@@ -164,7 +166,8 @@ const PRESETS: Record<
     // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
     // Heaviest option; the fps chip tells you whether the machine can afford it.
     maxSize: 0,
-    videoBitRate: 10_000_000,
+    // 9 Mbps (was 10): same handoff reasoning as fast.
+    videoBitRate: 9_000_000,
     // Capped at 25 fps and 1s keyframes for the same reason as fast: steady
     // pacing at the sustainable rate beats chasing 30 and stuttering.
     maxFps: 25,
