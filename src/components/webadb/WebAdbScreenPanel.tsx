@@ -356,7 +356,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         // set the panel before the session starts. Two plain commands, because
         // this transport cannot be trusted with shell metacharacters.
         const wantedPanel = streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel : undefined;
-        if (wantedPanel && crispPanelRef.current !== wantedPanel.size && !cancelled) {
+        // Always apply, even if crispPanelRef thinks it is already set: that ref
+        // is per-page but `wm size` persists on the device, so it can be stale
+        // (a leftover panel from another tab or session) and skipping the apply
+        // would silently render the stream at the wrong size. Setting the same
+        // size again is a no-op on Android, so this costs nothing.
+        if (wantedPanel && !cancelled) {
           try {
             await runAdbShell(adb, `wm size ${wantedPanel.size}`);
             await runAdbShell(adb, `wm density ${wantedPanel.density}`);
@@ -757,7 +762,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       }
     };
     const lines: string[] = [];
-    lines.push(await probe('panel', 'wm size; wm density'));
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
     // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
@@ -799,7 +803,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     if (streamMode === 'scrcpy-crisp-l') {
       lines.push(
-        'note: Crisp L (540x1200) is the measured cliff — 0.29 MP holds 27 fps and 0.65 MP falls to 7-8. Auto tops out at 432x960 for that reason.'
+        'note: Crisp L (540x1200, 0.65 MP) was once measured at 7-8 fps, but that cliff did not reproduce — 0.74 MP later held 26 fps. Treat a slow reading here as suspect and re-run the doctor.'
       );
     }
     lines.push(await probe('webview', 'dumpsys package com.google.android.webview | grep -m 1 versionName'));
@@ -826,6 +830,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     lines.push(
       `browser: ${navigator.userAgent.slice(0, 120)}`
     );
+    // Panel is probed here, immediately before the stream stats are read, not
+    // at the top of the report: the report takes ~15 s of probing, and a panel
+    // probed at the start could be the previous mode's panel (the session that
+    // applies the new one starts after the probe). Sampling them back-to-back
+    // keeps the two lines describing the same session.
+    lines.push(await probe('panel', 'wm size; wm density'));
     lines.push(
       `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
         streamStats
@@ -1411,6 +1421,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                         crispPanelRef.current = panel.size;
                       }
                     } else if (crispPanelRef.current) {
+                      // Leaving a 1:1 Crisp panel for a standard mode: go back to
+                      // the sharp 720x1600 panel (SHARP_PANEL) that Auto and the
+                      // other presets render at.
                       await runAdbShell(adb, 'wm size 720x1600; wm density 320');
                       crispPanelRef.current = null;
                     }

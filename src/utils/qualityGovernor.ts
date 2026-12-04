@@ -197,9 +197,10 @@ export class QualityGovernor {
   }
 }
 
-// v2: rungs recorded by v1 were judged partly on a video's own frame rate, which
-// walked users down to the cheapest preset for no reason. Start clean.
-const KEY_PREFIX = 'droidpocket_auto_quality_v2:';
+// v3: the ladder changed shape (720x1600 panel + 1280/native instead of 1:1
+// 360x800/432x960), so a rung recorded by v2 points at the wrong preset. Start
+// clean on the proven sharp rung.
+const KEY_PREFIX = 'droidpocket_auto_quality_v3:';
 
 export interface SavedAutoQuality {
   rung: number;

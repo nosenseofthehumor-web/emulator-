@@ -307,6 +307,18 @@ export function isCrispMode(mode: string): mode is CrispMode {
   return mode in CRISP_PANELS;
 }
 
+/**
+ * The panel Auto renders at: exactly 2x the AVD's physical 360x800. The guest
+ * draws real 720x1600 detail (text at 2x samples) while SwiftShader still
+ * presents into the cheap 0.29 MP physical framebuffer, so the expensive part
+ * of a frame stays cheap and the detail comes from the logical render. Measured
+ * on the cloud runner: 720x1600 panel + 1280 stream = 26 fps, the same rate as
+ * the 1:1 360x800 rung but with a supersampled picture instead of an upscaled
+ * one. This is the panel every non-Crisp mode wants; the manual Crisp modes
+ * keep their own 1:1 panels for people who prefer no resampling at all.
+ */
+export const SHARP_PANEL = { size: '720x1600', density: '320' };
+
 /** Longest side the encoder is asked for by this preset; 0 means native. */
 export function presetMaxSize(preset: ScrcpyPreset): number {
   return PRESETS[preset].maxSize;
@@ -333,33 +345,32 @@ export function presetMaxSize(preset: ScrcpyPreset): number {
 export interface AutoRung {
   preset: ScrcpyPreset;
   label: string;
-  /** Android panel this rung wants, when the rung is a 1:1 one. */
+  /** Android panel this rung renders at (SHARP_PANEL for the emulator ladder). */
   panel?: { size: string; density: string };
 }
 
 /**
- * Measured on the cloud runner (4 vCPU, SwiftShader):
- *   0.236 MP -> 40 ms/frame, 0.29 MP -> 37 ms, 0.65 MP -> 50 ms.
- * That is ~24 ms per megapixel marginal and **~34 ms fixed per frame**, so the
- * pipeline tops out near 29 fps whatever resolution you pick and extra pixels
- * are almost free. The ladder therefore walks up in *sharpness*, not in frame
- * rate, and every rung above the bottom is 1:1 with its panel so nothing is
- * resampled.
+ * The pipeline has a fixed ~35 ms per-frame cost on the cloud runner (SwiftShader
+ * presentation + the guest->host handoff), so it tops out near 28 fps whatever
+ * resolution you ask for. Pixels are nearly free: 0.18 MP, 0.29 MP and 0.74 MP
+ * delivered all landed within noise of 26 fps. The ladder therefore walks up in
+ * *sharpness*, not in frame rate, and both rungs render on the 720x1600 panel
+ * (SHARP_PANEL) so the picture is supersampled rather than upscaled.
+ *
+ * Rung 0 is the measured config: 720x1600 render, 1280 stream, 26 fps. Rung 1
+ * is native (the full 720x1600 delivered); it is unmeasured, so the governor
+ * only climbs to it after rung 0 holds the smoothness floor, and steps back if
+ * it does not. There is no Eco rung: shrinking the video does not make this
+ * pipeline faster, it only makes it blurrier.
  */
 export const AUTO_LADDER: AutoRung[] = [
-  // No Eco rung. Measured on the cloud runner: 0.18 MP (Eco) delivered 23-28 fps
-  // and 0.29 MP (this rung) delivered 24-28 fps. Thirty per cent fewer pixels
-  // bought nothing measurable while costing a third of the sharpness, so the
-  // bottom of the ladder is already 1:1 with the panel. Downshifting for frame
-  // rate on this hardware is a trade with no winning side.
-  { preset: 'crisp', label: 'Crisp · 360x800 (1:1)', panel: CRISP_PANELS['scrcpy-crisp'] },
-  { preset: 'crisp', label: 'Crisp M · 432x960 (1:1)', panel: CRISP_PANELS['scrcpy-crisp-m'] },
+  { preset: 'fast', label: 'Sharp · 720x1600 panel · 1280', panel: SHARP_PANEL },
+  { preset: 'hd', label: 'Sharp+ · 720x1600 panel · native', panel: SHARP_PANEL },
 ];
 
 /**
- * Same three rungs for a real phone, where resizing the panel would be far more
- * disruptive than a resolution change: cap the encode size and leave the display
- * alone.
+ * For a real phone, where resizing the panel would be far more disruptive than
+ * a resolution change: cap the encode size and leave the display alone.
  */
 export const AUTO_LADDER_CAPPED: AutoRung[] = [
   { preset: 'eco', label: 'Eco · 640' },
@@ -372,8 +383,9 @@ export function autoLadder(emulator: boolean): AutoRung[] {
   return emulator ? AUTO_LADDER : AUTO_LADDER_CAPPED;
 }
 
-// Start at the bottom rung, which is 1:1 with the panel: the sharpest thing the
-// runner has been measured to sustain. Higher rungs are earned.
+// Start at the bottom rung: the sharpest config measured at the frame-rate
+// ceiling (720x1600 render, 1280 stream, 26 fps). Native is earned by holding
+// the smoothness floor on this rung.
 export const AUTO_START_RUNG = 0;
 
 /** Below this, a stream reads as a slideshow. Also the governor's floor. */
