@@ -480,6 +480,72 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [streamStats, isScrcpyMode, streamMode]);
 
   /**
+   * Frames per second the Android compositor actually presents.
+   *
+   * `dumpsys SurfaceFlinger --latency` reports the last ~128 present timestamps
+   * for one layer; the interesting column is the middle one (actual present).
+   * Compares against decoded fps to say which half of the pipeline is the
+   * bottleneck. Returns a sentence, never throws — this is a probe.
+   */
+  const measureCompositorFps = useCallback(async (): Promise<string> => {
+    if (!adb) return 'unavailable (no device)';
+    const sh = async (cmd: string, timeoutMs = 8000) => {
+      try {
+        return await Promise.race([
+          runAdbShell(adb, cmd),
+          new Promise<string>((resolve) => setTimeout(() => resolve(''), timeoutMs)),
+        ]);
+      } catch {
+        return '';
+      }
+    };
+
+    const parse = (raw: string): number => {
+      // First line is the refresh period; the rest are triples of nanosecond
+      // timestamps, padded with zeros when unused.
+      const rows = raw
+        .split(/\r?\n/)
+        .slice(1)
+        .map((line) => line.trim().split(/\s+/).map(Number))
+        .filter((cols) => cols.length >= 3 && cols[1] > 0);
+      if (rows.length < 5) return 0;
+      const present = rows.map((cols) => cols[1]).sort((a, b) => a - b);
+      const uniq: number[] = [];
+      for (const t of present) if (!uniq.length || t > uniq[uniq.length - 1]) uniq.push(t);
+      if (uniq.length < 5) return 0;
+      const spanSec = (uniq[uniq.length - 1] - uniq[0]) / 1e9;
+      if (spanSec <= 0) return 0;
+      return Math.round((uniq.length - 1) / spanSec);
+    };
+
+    let fps = parse(await sh('dumpsys SurfaceFlinger --latency'));
+    if (!fps) {
+      // Newer builds need an explicit layer. Prefer the app layer the user is
+      // actually looking at; the display layer over-reports (it just re-blits).
+      const list = await sh('dumpsys SurfaceFlinger --list');
+      const candidates = list
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.includes("'") && !l.includes('"'))
+        .filter((l) => /SurfaceView|Application|Scrcpy|com\.android\.(?!systemui)/i.test(l));
+      for (const layer of candidates.slice(0, 3)) {
+        fps = parse(await sh(`dumpsys SurfaceFlinger --latency '${layer}'`));
+        if (fps) break;
+      }
+    }
+    if (!fps) return 'unavailable (SurfaceFlinger --latency returned no frame timestamps)';
+
+    const decoded = streamStats?.fps ?? 0;
+    const verdict =
+      decoded > 0 && fps >= decoded + 5
+        ? ' -> the compositor is producing more frames than we deliver: the in-guest encoder is the bottleneck'
+        : decoded > 0 && decoded >= fps - 2
+          ? ' -> the compositor is the ceiling; a faster encoder would not help'
+          : '';
+    return `${fps} fps${verdict}`;
+  }, [adb, streamStats?.fps]);
+
+  /**
    * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
    * frames is either an unaccelerated guest (CPU emulated in software) or a
    * healthy guest hitting the software encoder's ceiling. A guest CPU
@@ -505,6 +571,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
     lines.push(await probe('compositor', 'dumpsys SurfaceFlinger | grep -m 3 -i "GLES"'));
+    // The decisive number for "should we encode on the host instead?". Two
+    // different things bound the picture, and they need opposite fixes:
+    //   - the compositor stops producing frames  -> SwiftShader rasterisation is
+    //     the ceiling; a faster encoder would change nothing,
+    //   - the compositor keeps up but we decode fewer -> the in-guest software
+    //     encoder is the ceiling; moving H.264 to the runner host would help.
+    const produced = await measureCompositorFps();
+    lines.push(`produced: ${produced}`);
     lines.push(await probe('webview', 'dumpsys package com.google.android.webview | grep -m 1 versionName'));
     lines.push(await probe('chrome', 'dumpsys package com.android.chrome | grep -m 1 versionName'));
     lines.push(await probe('android-id', 'settings get secure android_id'));
@@ -534,7 +608,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung, measureCompositorFps]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
