@@ -126,6 +126,8 @@ export function SharpenOverlay({
     const render = () => {
       if (disposed) return;
       raf = requestAnimationFrame(render);
+      // No point burning the viewer's GPU on a background tab.
+      if (document.hidden) return;
 
       const src = source.current;
       if (!src) return;
