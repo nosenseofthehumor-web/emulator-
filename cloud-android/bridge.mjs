@@ -117,17 +117,20 @@ function makeWsHeader(opcode, len) {
   return header;
 }
 
+// Returns false when the socket's send buffer has passed its high-water mark, so
+// the caller can stop reading from the source until 'drain' rather than letting
+// Node queue an unbounded amount of already-stale video in memory.
 function writeWsFrame(socket, opcode, payload) {
-  if (socket.destroyed) return;
+  if (socket.destroyed) return true;
   const header = makeWsHeader(opcode, payload.length);
   if (payload.length === 0) {
-    socket.write(header);
-    return;
+    return socket.write(header);
   }
   socket.cork();
   socket.write(header);
-  socket.write(payload);
+  const flowing = socket.write(payload);
   socket.uncork();
+  return flowing;
 }
 
 function unmaskInPlace(buf, maskKey) {
@@ -473,8 +476,28 @@ server.on('upgrade', (req, socket) => {
     console.log(`[ADB] Connected to ${ADB_HOST}:${ADB_PORT} (TCP_NODELAY)`);
   });
 
+  // Backpressure. When the tunnel to the browser is slower than the phone's
+  // video bitrate (long-haul path, lossy link, or a sharp preset), this relay
+  // otherwise keeps reading from ADB and buffers seconds of stale video: latency
+  // balloons and the backlog then arrives in a burst. That is the stutter.
+  //
+  // Pausing the ADB socket pushes back on adbd, and scrcpy's encoder is
+  // surface-fed, so a blocked socket makes it drop frames at the source instead
+  // of piling them up here. Note the same connection carries control input, so
+  // while paused, touches wait behind the video — a brief stall is a better
+  // outcome than a permanent one, but do not pause for long stretches.
+  let adbPaused = false;
+  const resumeAdb = () => {
+    adbPaused = false;
+    if (!adbSocket.destroyed && adbSocket.isPaused()) adbSocket.resume();
+  };
   adbSocket.on('data', (chunk) => {
-    writeWsFrame(socket, 0x02, chunk);
+    const flowing = writeWsFrame(socket, 0x02, chunk);
+    if (!flowing && !adbPaused) {
+      adbPaused = true;
+      adbSocket.pause();
+      socket.once('drain', resumeAdb);
+    }
   });
 
   adbSocket.on('error', (err) => {
@@ -484,7 +507,12 @@ server.on('upgrade', (req, socket) => {
 
   adbSocket.on('close', cleanup);
   socket.on('error', cleanup);
-  socket.on('close', cleanup);
+  socket.on('close', () => {
+    // A socket closed while we were paused would otherwise keep the ADB
+    // connection pinned with its read side stopped.
+    resumeAdb();
+    cleanup();
+  });
 
   socket.on('data', (chunk) => {
     buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);

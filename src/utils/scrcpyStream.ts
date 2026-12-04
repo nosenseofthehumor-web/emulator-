@@ -57,7 +57,7 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'turbo' | 'crisp' | 'fast' | 'hd' | 'safe';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'safe';
 
 export interface StartScrcpyOptions {
   adb: Adb;
@@ -81,6 +81,14 @@ export interface StartScrcpyOptions {
     skipped: number;
     width: number;
     height: number;
+    /** Video payload in the last second, kbit/s. */
+    kbps: number;
+    /**
+     * How far packet arrival has drifted behind the encoder's own timestamps,
+     * in ms. Flat when the link keeps up, climbing when packets queue in the
+     * tunnel. Independent of how busy the screen is, unlike fps.
+     */
+    lagMs: number;
   }) => void;
 }
 
@@ -99,15 +107,39 @@ const PRESETS: Record<
   // is a 324x720 video from a 720x1600 panel. Costs ~12 MP/s of encoder
   // throughput. Above this a software H.264 encoder collapses, so every sharper
   // mode asks for 30 fps instead of 60 and tells the codec it is realtime.
+  // Emergency rung: a slow link or a runner that is struggling elsewhere. Below
+  // this, text stops being readable at all.
+  eco: {
+    maxSize: 640,
+    videoBitRate: 1_500_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
   turbo: {
     maxSize: 720,
     videoBitRate: 2_600_000,
     maxFps: 60,
-    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2,priority=0',
+    codecOpts: 'i-frame-interval=2,max-bframes=0,bitrate-mode=2,priority=0',
+  },
+  // Bigger than the 720x1600 cloud panel's short side, so on that panel this is
+  // simply 432x960 (0.41 MP) at 30 fps: more real pixels per frame than turbo at
+  // twice the frame rate. Whether the runner can afford it is measured at
+  // runtime by the quality governor, not assumed.
+  balanced: {
+    maxSize: 960,
+    videoBitRate: 3_500_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
   },
   // 1:1 with a 360x800 Android panel. Same encode cost as turbo (~0.3 MP per
   // frame) but nothing is downscaled, so text is genuinely sharp instead of
   // resampled mush. This is the preset the panel switcher pairs with.
+  //
+  // Keyframe interval is 2 s everywhere, not 4: the tunnel is reliable TCP, so
+  // there is no packet loss to recover from, but the *decoder* drops frames when
+  // the browser cannot keep up and one skipped P-frame corrupts the picture until
+  // the next keyframe. 2 s halves the keyframe tax while keeping that damage
+  // window short; 4 s turns every hiccup into seconds of mush.
   crisp: {
     // Native resolution (no max_size) so nothing is resampled. VBR instead of
     // CBR: rate-controlled CBR starves high-motion scenes like sport, which is
@@ -115,7 +147,7 @@ const PRESETS: Record<
     maxSize: 0,
     videoBitRate: 8_000_000,
     maxFps: 30,
-    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
   },
   fast: {
     maxSize: 1280,
@@ -189,6 +221,7 @@ export function bridgeHost(): string {
 }
 
 export type StreamPresetMode =
+  | 'scrcpy-auto'
   | 'scrcpy-turbo'
   | 'scrcpy-crisp'
   | 'scrcpy-crisp-m'
@@ -197,6 +230,7 @@ export type StreamPresetMode =
   | 'scrcpy-hd';
 
 const PRESET_MODES: StreamPresetMode[] = [
+  'scrcpy-auto',
   'scrcpy-turbo',
   'scrcpy-crisp',
   'scrcpy-crisp-m',
@@ -222,12 +256,58 @@ export function isCrispMode(mode: string): mode is CrispMode {
   return mode in CRISP_PANELS;
 }
 
+/**
+ * The Auto ladder, cheapest to most expensive, each rung strictly more pixels
+ * per frame than the one below it.
+ *
+ * Every rung is judged against the same floor (MIN_SMOOTH_FPS), because "smooth"
+ * means 25-30 fps to a person regardless of what the preset asks for; turbo asks
+ * for 60 and delivering 30 is fine.
+ *
+ * Note there is deliberately no rung above 960 here: 540x1200 (0.65 MP) was
+ * measured at 7-8 fps on the cloud runner, so putting it on the ladder would
+ * only teach the governor to climb into a cliff and fall back out of it.
+ *
+ * The ladder never resizes the Android panel. On the 720x1600 cloud panel the
+ * top rung becomes 432x960; on a device already showing a 360x800 panel it is
+ * simply native 1:1. Leaving the panel alone means Auto is safe to enable on a
+ * real phone, where shrinking the display would be far more disruptive than a
+ * resolution change.
+ */
+export interface AutoRung {
+  preset: ScrcpyPreset;
+  label: string;
+}
+
+export const AUTO_LADDER: AutoRung[] = [
+  { preset: 'eco', label: 'Eco · 640' },
+  { preset: 'turbo', label: 'Turbo · 720 @60' },
+  { preset: 'balanced', label: 'Balanced · 960' },
+];
+
+/** Start at the preset that is the default today: no regression at t=0. */
+export const AUTO_START_RUNG = 1;
+
+/** Below this, a stream reads as a slideshow. Also the governor's floor. */
+export const MIN_SMOOTH_FPS = 25;
+
 /** Frames per second a mode asks for; the UI judges fps against this. */
 export function targetFpsForMode(mode: string): number {
   return mode === 'scrcpy-turbo' ? 60 : 30;
 }
 
 /** Saved user choice, else the proven-smooth preset. */
+export function presetForMode(mode: string, autoRung: number): ScrcpyPreset {
+  if (mode === 'scrcpy-auto') {
+    const rung = Math.max(0, Math.min(AUTO_LADDER.length - 1, Math.round(autoRung)));
+    return AUTO_LADDER[rung].preset;
+  }
+  if (isCrispMode(mode)) return 'crisp';
+  if (mode === 'scrcpy-hd') return 'hd';
+  if (mode === 'scrcpy-fast') return 'fast';
+  return 'turbo';
+}
+
 export function preferredStreamMode(): StreamPresetMode {
   try {
     const saved = localStorage.getItem(STREAM_QUALITY_KEY);
@@ -235,10 +315,10 @@ export function preferredStreamMode(): StreamPresetMode {
   } catch {
     // Ignore storage errors
   }
-  // Turbo everywhere. It is the only preset measured to hold 60 fps on a
-  // software encoder; the sharper ones are one click away and the fps chip
-  // shows immediately whether the machine can afford them.
-  return 'scrcpy-turbo';
+  // Auto starts on exactly the preset that used to be the default (turbo), so
+  // enabling it costs nothing up front; it only moves once it has measured that
+  // a rung holds, or that one does not.
+  return 'scrcpy-auto';
 }
 
 export function rememberStreamMode(mode: string): void {
@@ -324,6 +404,9 @@ export async function startScrcpySession({
   let removeResizeListener: (() => void) | undefined;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
   let rxPackets = 0;
+  let rxBytes = 0;
+  let lagMs = 0;
+  let clockBase: { wall: number; pts: bigint } | null = null;
   let serverLog = '';
 
   try {
@@ -367,6 +450,7 @@ export async function startScrcpySession({
       let lastFrames = decoder.framesRendered;
       let lastSkipped = decoder.framesSkipped;
       let lastRx = rxPackets;
+      let lastBytes = rxBytes;
       let lastAt = performance.now();
       statsTimer = setInterval(() => {
         const now = performance.now();
@@ -377,9 +461,11 @@ export async function startScrcpySession({
         const fps = Math.max(0, Math.round((frames - lastFrames) / elapsed));
         const shots = Math.max(0, Math.round((rxPackets - lastRx) / elapsed));
         const skipped = Math.max(0, skippedTotal - lastSkipped);
+        const kbps = Math.max(0, Math.round(((rxBytes - lastBytes) * 8) / 1000 / elapsed));
         lastFrames = frames;
         lastSkipped = skippedTotal;
         lastRx = rxPackets;
+        lastBytes = rxBytes;
         lastAt = now;
         onStats({
           fps,
@@ -387,6 +473,8 @@ export async function startScrcpySession({
           skipped,
           width: decoder?.width ?? 0,
           height: decoder?.height ?? 0,
+          kbps,
+          lagMs,
         });
       }, 1000);
     }
@@ -415,7 +503,22 @@ export async function startScrcpySession({
       .pipeTo(
         new AdbWritableStream<ScrcpyMediaStreamPacket>({
           async write(chunk) {
-            if (chunk.type === 'data') rxPackets += 1;
+            if (chunk.type === 'data') {
+              rxPackets += 1;
+              rxBytes += chunk.data.byteLength;
+              if (chunk.pts !== undefined) {
+                // Stamp arrival *here*, before the decoder write is awaited:
+                // measuring after it would attribute a slow browser decoder to
+                // the network and step the quality down for the wrong reason.
+                // pts is the encoder's microsecond clock; the first packet
+                // anchors the two clocks and later drift is queueing.
+                const arrivedAt = performance.now();
+                if (!clockBase) clockBase = { wall: arrivedAt, pts: chunk.pts };
+                const ptsMs = Number(chunk.pts - clockBase.pts) / 1000;
+                const raw = arrivedAt - clockBase.wall - ptsMs;
+                lagMs = lagMs * 0.8 + Math.max(0, raw) * 0.2;
+              }
+            }
             await decoderWriter.write(chunk);
           },
           close() {
