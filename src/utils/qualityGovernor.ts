@@ -12,9 +12,10 @@
  *  1. lag growth   - arrival drifting later than the encoder's own timestamps
  *                    means packets are queueing in the tunnel (link-bound).
  *  2. browser skip - the decoder is throwing frames away (browser-bound).
- *  3. motion fps   - fps while the screen is genuinely changing (a drag, or
- *                    video playing), when a healthy stream should be near the
- *                    smoothness floor (encoder- or emulator-bound).
+ *  3. drag fps     - fps while a finger is dragging, which forces a redraw and
+ *                    so probes the pipeline rather than the content. Video
+ *                    playback is excluded on purpose: its frame rate is the
+ *                    video's, not ours.
  *
  * It moves one rung at a time, waits for a new session to settle, and remembers
  * a ceiling so a rung that already failed is not re-probed every few seconds.
@@ -30,9 +31,13 @@ export interface GovernorSample {
   /** Smoothed arrival-vs-encoder-clock drift, ms. */
   lagMs: number;
   /**
-   * True when the screen was actually changing for most of this one-second
-   * window — a finger dragging, or video playing. Both make fps meaningful;
-   * an idle launcher makes it meaningless.
+   * True when the user dragged a finger for most of this one-second window.
+   *
+   * Deliberately *not* "the screen changed": a drag forces the app to redraw and
+   * therefore drives the pipeline at its own limit, but video playing at 25 fps
+   * makes the stream report 25 fps while the pipeline is perfectly healthy. Using
+   * the video's rate as evidence is how this governor previously talked itself
+   * down to Eco and stayed there.
    */
   dragging: boolean;
   /** Monotonic time, ms. */
@@ -114,9 +119,8 @@ export class QualityGovernor {
     const browserBound = s.skipped >= Math.max(3, s.rx * 0.25);
     // rx <= fps means packets are not arriving faster than frames are drawn: the
     // network is not the limit, so shrinking the video *will* help by making each
-    // frame cheaper. fps only counts while the screen is moving, and it is judged
-    // against the smoothness floor (minus a small tolerance), not the preset's
-    // target: a rung delivering 20 fps is a slideshow to a person.
+    // frame cheaper. Only a drag counts as evidence, and it is judged against the
+    // smoothness floor (minus a small tolerance), not the preset's target.
     const dragStarved =
       s.dragging &&
       s.fps < Math.max(HARD_FPS_FLOOR, this.target - 3) &&
@@ -128,7 +132,7 @@ export class QualityGovernor {
     } else if (browserBound) {
       reason = `the browser dropped ${s.skipped} frames/s`;
     } else if (dragStarved) {
-      reason = `only ${s.fps} fps while the screen was moving`;
+      reason = `only ${s.fps} fps while dragging`;
     }
 
     if (reason) {
@@ -175,14 +179,16 @@ export class QualityGovernor {
       this.healthyDrags = 0;
       this.rung += 1;
       this.lastChangeAt = s.nowMs;
-      return { action: 'up', reason: 'held the smoothness floor while the screen was moving' };
+      return { action: 'up', reason: 'held the smoothness floor while you were dragging' };
     }
 
     return { action: 'hold' };
   }
 }
 
-const KEY_PREFIX = 'droidpocket_auto_quality:';
+// v2: rungs recorded by v1 were judged partly on a video's own frame rate, which
+// walked users down to the cheapest preset for no reason. Start clean.
+const KEY_PREFIX = 'droidpocket_auto_quality_v2:';
 
 export interface SavedAutoQuality {
   rung: number;
