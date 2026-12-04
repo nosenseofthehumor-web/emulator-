@@ -163,9 +163,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
-  const [streamStats, setStreamStats] = useState<{ fps: number; w: number; h: number } | null>(
-    null
-  );
+  const [streamStats, setStreamStats] = useState<{
+    fps: number;
+    rx: number;
+    skipped: number;
+    w: number;
+    h: number;
+  } | null>(null);
   const lowFpsReadingsRef = useRef(0);
   const autoDowngradedRef = useRef(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
@@ -284,7 +288,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               onError: (err) => fallBackToCapture(shortError(err)),
               onStats: (stats) => {
                 if (!cancelled) {
-                  setStreamStats({ fps: stats.fps, w: stats.width, h: stats.height });
+                  setStreamStats({
+                    fps: stats.fps,
+                    rx: stats.rx,
+                    skipped: stats.skipped,
+                    w: stats.width,
+                    h: stats.height,
+                  });
                 }
               },
             });
@@ -343,7 +353,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!isScrcpyMode || !streamStats) return;
     if (streamMode === 'scrcpy-turbo' || autoDowngradedRef.current) return;
-    if (streamStats.fps > 0 && streamStats.fps < 42) {
+    // rx >= fps means the packets are arriving and the browser is the bottleneck;
+    // shrinking the video would not help then.
+    const phoneIsStarving = streamStats.rx < 42 || streamStats.rx <= streamStats.fps * 1.25;
+    if (streamStats.fps > 0 && streamStats.fps < 42 && phoneIsStarving) {
       lowFpsReadingsRef.current += 1;
       if (lowFpsReadingsRef.current >= 3) {
         lowFpsReadingsRef.current = 0;
@@ -837,7 +850,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {isScrcpyMode && streamStats && streamStats.fps > 0 && (
               <span
-                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''}`}
+                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
                   streamStats.fps >= 50
                     ? 'border-emerald-600/60 text-emerald-500'
