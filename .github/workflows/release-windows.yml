@@ -188,7 +188,7 @@ jobs:
             $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
             $sha = (Get-FileHash DroidPocket-Setup.exe -Algorithm SHA256).Hash.ToLower()
             Write-Host "DroidPocket-Setup.exe = $mb MB  sha256=$sha"
-            "$sha  DroidPocket-Setup.exe" | Set-Content -Path DroidPocket-Setup.exe.sha256 -Encoding ASCII
+            "SHA256=$sha" >> $env:GITHUB_ENV
             Write-Host "::notice title=release-windows-exe::NSIS $mb MB sha256=$sha"
             if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
           } catch {
@@ -212,13 +212,17 @@ jobs:
             "* **First run** fetches the Play Store system image (~1.3 GB) once — Google's SDK licence does not allow bundling it.",
             '* **Needs:** Windows 10/11 x64, VT-x/AMD-V enabled, and the *Hypervisor Platform* Windows feature (the installer offers to enable it for you).',
             '',
+            '**SHA-256** of `DroidPocket-Setup.exe`:',
+            '',
+            "``$env:SHA256``", 
+            '',
             'The Android emulator, platform-tools, Node.js and the ADB bridge are all inside.'
           ) -join "`n"
           Set-Content -Path notes.md -Value $notes -Encoding UTF8
           gh release view $v 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $v DroidPocket-Setup.exe DroidPocket-Setup.exe.sha256 --clobber
+            gh release upload $v DroidPocket-Setup.exe --clobber
             gh release edit $v --notes-file notes.md
           } else {
-            gh release create $v DroidPocket-Setup.exe DroidPocket-Setup.exe.sha256 --title "DroidPocket for Windows $v" --notes-file notes.md
+            gh release create $v DroidPocket-Setup.exe --title "DroidPocket for Windows $v" --notes-file notes.md
           }
