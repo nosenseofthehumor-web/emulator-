@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
+import { withDeadline } from '../../utils/asyncDeadline';
 import {
   AndroidKeyCode,
   AndroidKeyEventAction,
@@ -315,6 +316,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
+      const startup = new AbortController();
       const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung, ladder);
       const attempts: Array<{
         preset: ScrcpyPreset;
@@ -366,8 +368,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         // size again is a no-op on Android, so this costs nothing.
         if (wantedPanel && !cancelled) {
           try {
-            await runAdbShell(adb, `wm size ${wantedPanel.size}`);
-            await runAdbShell(adb, `wm density ${wantedPanel.density}`);
+            await withDeadline(runAdbShell(adb, `wm size ${wantedPanel.size}`), 5000,
+              'Display-size command timed out.', startup.signal);
+            await withDeadline(runAdbShell(adb, `wm density ${wantedPanel.density}`), 5000,
+              'Display-density command timed out.', startup.signal);
             crispPanelRef.current = wantedPanel.size;
           } catch {
             // Best effort: the stream still starts at whatever the panel is.
@@ -377,9 +381,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         for (let i = 0; i < attempts.length; i++) {
           if (cancelled) return;
           const attempt = attempts[i];
-          setStreamNote(i === 0 ? '' : `Retrying stream (${attempt.label})…`);
+          setStreamNote(i === 0 ? 'Starting stream…'
+            : `Retrying stream (${attempt.label})… Previous attempt: ${lastError}`);
           try {
             const session = await startScrcpySession({
+              signal: startup.signal,
               adb,
               canvas,
               preset: attempt.preset,
@@ -423,6 +429,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
       return () => {
         cancelled = true;
+        startup.abort();
         setStreamStats(null);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
@@ -767,9 +774,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
     const lines: string[] = [];
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
-    // Device identity the Play Store filters on. If an app says "not compatible",
-    // these are the properties it is judging: model, fingerprint, ABI list, and
-    // whether the device presents as an emulator.
+    // Device identity for compatibility troubleshooting. These properties alone
+    // cannot identify why Play Store excludes a particular app; graphics support,
+    // native translation, certification, and publisher rules can also matter.
     lines.push(
       await probe(
         'device',
@@ -777,6 +784,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       )
     );
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
+    // Android's advertised maximum is useful for game filtering, but is not
+    // proof that a real ES 3.1 EGL context or all game-required features work.
+    lines.push(await probe('gles-advertised', 'getprop ro.opengles.version'));
+    lines.push(await probe('gles-context', 'dumpsys SurfaceFlinger | sed -n "/GLES: /p"'));
+
     // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
     // which makes dumpsys report "Failed to write ... Broken pipe" onto stderr
     // and pollute the report.

@@ -474,14 +474,35 @@ async function handleActionsLifecycle(pat, action, secretSeed, session = '') {
         },
       };
     }
-    await Promise.all(
-      activeList.map((r) =>
-        fetch(`${GH_API}/repos/${repo}/actions/runs/${r.id}/cancel`, {
-          method: 'POST',
-          headers: ghHeaders(pat),
-        }).catch(() => null)
-      )
-    );
+    // Prefer the authenticated bridge shutdown: it ends the bridge step
+    // normally and lets the workflow persist the stopped VM. Cancelling a job
+    // immediately gives cleanup only a short grace period for multi-GB disks.
+    await Promise.all(activeList.map(async (r) => {
+      const tunnel = r.status === 'in_progress'
+        ? await readRunTunnelUrl(pat, repo, r.id, secretSeed, tunnelNames)
+        : '';
+      if (tunnel) {
+        try {
+          const url = new URL(tunnel);
+          if (url.protocol !== 'https:') throw new Error('Expected HTTPS bridge');
+          url.pathname = '/lifecycle';
+          const result = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'stop-now' }),
+            signal: AbortSignal.timeout(10000),
+          });
+          if (result.ok) return;
+        } catch {
+          // Unreachable/booting runner: best-effort cleanup still runs on cancel.
+        }
+      }
+      const cancelled = await fetch(`${GH_API}/repos/${repo}/actions/runs/${r.id}/cancel`, {
+        method: 'POST',
+        headers: ghHeaders(pat),
+      });
+      if (!cancelled.ok) throw new Error(`Could not stop runner (${cancelled.status})`);
+    }));
     return {
       status: 200,
       payload: {

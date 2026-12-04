@@ -1,7 +1,10 @@
-import type { Adb } from '@yume-chan/adb';
+import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
+import { withDeadline } from './asyncDeadline';
+import { createFirstFrameGate } from './firstFrameGate';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
   DefaultServerPath,
+  ScrcpyInstanceId,
   type ScrcpyControlMessageWriter,
   type ScrcpyMediaStreamPacket,
 } from '@yume-chan/scrcpy';
@@ -23,9 +26,9 @@ import {
 
 let cachedServerBinary: Uint8Array | null = null;
 
-async function loadScrcpyServerBinary(): Promise<Uint8Array> {
+async function loadScrcpyServerBinary(signal: AbortSignal): Promise<Uint8Array> {
   if (cachedServerBinary) return cachedServerBinary;
-  const res = await fetch('/scrcpy-server.bin');
+  const res = await fetch('/scrcpy-server.bin', { signal });
   if (!res.ok) {
     throw new Error(`Failed to load scrcpy-server.bin (${res.status})`);
   }
@@ -60,6 +63,8 @@ export interface ScrcpySession {
 export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'safe';
 
 export interface StartScrcpyOptions {
+  /** Abandon startup when the owning screen switches modes or disconnects. */
+  signal?: AbortSignal;
   adb: Adb;
   canvas: HTMLCanvasElement;
   preset: ScrcpyPreset;
@@ -453,22 +458,6 @@ export function rememberStreamMode(mode: string): void {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
-    promise.then(
-      (v) => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      }
-    );
-  });
-}
-
 function createFastRenderer(canvas: HTMLCanvasElement) {
   if (WebGLVideoFrameRenderer.isSupported) {
     try {
@@ -485,6 +474,7 @@ function createFastRenderer(canvas: HTMLCanvasElement) {
 }
 
 export async function startScrcpySession({
+  signal,
   adb,
   canvas,
   preset,
@@ -498,12 +488,24 @@ export async function startScrcpySession({
     throw new Error('Browser WebCodecs VideoDecoder is not supported.');
   }
 
-  const serverBytes = await loadScrcpyServerBinary();
-  await AdbScrcpyClient.pushServer(adb, uint8ArrayToStream(serverBytes), DefaultServerPath);
+  const startup = new AbortController();
+  const startupTimer = setTimeout(() => startup.abort(
+    new Error('Stream startup exceeded 45 seconds. Try reconnecting the bridge.')
+  ), 45_000);
+  const cancelStartup = () => startup.abort(signal?.reason);
+  signal?.addEventListener('abort', cancelStartup, { once: true });
+  if (signal?.aborted) cancelStartup();
+  const wait = <T>(promise: Promise<T>, stage: string, ms = 15_000,
+    onLateResolve?: (value: T) => void | PromiseLike<void>) =>
+    withDeadline(promise, ms, `Stream startup timed out: ${stage}.`, startup.signal, onLateResolve);
+  const closeClient = (value: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>>) =>
+    withDeadline(value.close(), 2000, 'Stream cleanup timed out.').catch(() => undefined);
 
   const cfg = PRESETS[preset];
   const useOpus = audio && isWebCodecsOpusSupported();
   const options = new AdbScrcpyOptions3_3_3({
+    // A stale attempt must never consume the next attempt's video socket.
+    scid: ScrcpyInstanceId.random(),
     video: true,
     audio,
     audioCodec: useOpus ? 'opus' : 'raw',
@@ -519,6 +521,9 @@ export async function startScrcpySession({
     powerOn: true,
     stayAwake: true,
     cleanup: true,
+  }, {
+    spawner: new AdbNoneProtocolSpawner((command) =>
+      adb.subprocess.noneProtocol.spawn(command, startup.signal)),
   });
 
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
@@ -530,9 +535,26 @@ export async function startScrcpySession({
   let lagMs = 0;
   let clockBase: { wall: number; pts: bigint } | null = null;
   let serverLog = '';
+  let disposed = false;
+  let audioPlayer: ScrcpyAudioPlayer | null = null;
+  const disposeAudio = () => audioPlayer?.dispose();
+  let frameGate: ReturnType<typeof createFirstFrameGate> | undefined;
 
   try {
-    client = await AdbScrcpyClient.start(adb, DefaultServerPath, options);
+    if (startup.signal.aborted) throw startup.signal.reason;
+    const serverBytes = await wait(loadScrcpyServerBinary(startup.signal), 'downloading streaming server');
+    const sync = await wait(adb.sync(), 'opening ADB file transfer', 15_000,
+      (lateSync) => lateSync.dispose());
+    try {
+      await wait(sync.write({ filename: DefaultServerPath, file: uint8ArrayToStream(serverBytes) }),
+        'uploading streaming server');
+    } finally {
+      await withDeadline(sync.dispose(), 2000, 'ADB file transfer cleanup timed out.');
+    }
+    client = await wait(AdbScrcpyClient.start(adb, DefaultServerPath, options),
+      'connecting to Android streaming server', 20_000, closeClient);
+    // Startup can fail before the normal live exit watcher is installed.
+    void client.exited.catch(() => undefined);
 
     void client.output
       .pipeTo(
@@ -546,16 +568,26 @@ export async function startScrcpySession({
         // Ignore stream close on disconnect
       });
 
-    const videoStream = await withTimeout(
-      client.videoStream,
-      15_000,
-      'Timed out waiting for Android to start streaming video.'
-    );
+    const videoStream = await wait(client.videoStream, 'waiting for video metadata');
     const renderer = createFastRenderer(canvas);
+    // Metadata and SPS dimensions do not prove the decoder has displayed video.
+    // Keep this attempt in startup until the first frame has actually been drawn.
+    const gate = createFirstFrameGate(onError);
+    frameGate = gate;
+    const failStream = (reason: unknown) => gate.fail(new Error(
+      `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
+    ));
     preferLinearFiltering(canvas);
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
-      renderer,
+      renderer: {
+        setSize: (width, height) => renderer.setSize(width, height),
+        draw: async (frame) => {
+          if (disposed || startup.signal.aborted) return;
+          await renderer.draw(frame);
+          if (!disposed && !startup.signal.aborted) gate.drawn();
+        },
+      },
       hardwareAcceleration: 'prefer-hardware',
     });
 
@@ -601,8 +633,6 @@ export async function startScrcpySession({
       }, 1000);
     }
 
-    let disposed = false;
-    let audioPlayer: ScrcpyAudioPlayer | null = null;
     if (audio && client.audioStream) {
       void client.audioStream
         .then((meta) => {
@@ -648,20 +678,20 @@ export async function startScrcpySession({
           },
         })
       )
-      .catch((err) => {
-        if (!disposed) {
-          onError(
-            new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim())
-          );
-        }
-      });
+      .then(
+        () => failStream(new Error('Android video stream ended.')),
+        failStream,
+      );
 
-    void liveClient.exited.catch((err) => {
-      if (!disposed) {
-        onError(new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim()));
-      }
-    });
+    void liveClient.exited.then(
+      () => failStream(new Error('Android streaming server exited.')),
+      failStream,
+    );
 
+    await wait(gate.ready, 'waiting for the first decoded video frame', 12_000);
+    // The stream can end immediately after drawing; don't publish a dead session.
+    gate.start();
+    clearTimeout(startupTimer);
     return {
       client: liveClient,
       decoder: liveDecoder,
@@ -670,6 +700,9 @@ export async function startScrcpySession({
       dispose: async () => {
         if (disposed) return;
         disposed = true;
+        gate.dispose();
+        signal?.removeEventListener('abort', cancelStartup);
+        startup.abort();
         if (statsTimer) clearInterval(statsTimer);
         audioPlayer?.dispose();
         liveRemoveResize();
@@ -679,15 +712,20 @@ export async function startScrcpySession({
           // Ignore decoder cleanup errors
         }
         try {
-          await liveClient.close();
+          await closeClient(liveClient);
         } catch {
           // Ignore client close errors
         }
       },
     };
   } catch (err) {
+    disposed = true;
+    frameGate?.dispose();
+    disposeAudio();
+    clearTimeout(startupTimer);
+    signal?.removeEventListener('abort', cancelStartup);
+    startup.abort();
     if (statsTimer) clearInterval(statsTimer);
-    await new Promise((r) => setTimeout(r, 200));
     try {
       removeResizeListener?.();
       decoder?.dispose();
@@ -695,7 +733,7 @@ export async function startScrcpySession({
       // Ignore
     }
     try {
-      await client?.close();
+      if (client) await closeClient(client);
     } catch {
       // Ignore
     }
