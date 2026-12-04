@@ -100,57 +100,120 @@ if ($accel -match "WHPX.*installed and usable" -or $accel -match "is installed a
 }
 
 # ------------------------------------------------------------- system image --
+# Primary path: the OFFICIAL resolver (sdkmanager, bundled with its own JRE).
+# Hand-parsing Google's XML manifest was the v0.1.2 bug - it silently matched
+# nothing. sdkmanager knows the correct package names, revisions and URLs.
+$Jre = Join-Path $Root "jre"
+$SdkManager = Join-Path $Sdk "cmdline-tools\latest\bin\sdkmanager.bat"
+$ImageRel = "system-images\android-36\google_apis_playstore\x86_64"
+$ImageDir = Join-Path $Sdk $ImageRel
 $imageIni = Join-Path $ImageDir "source.properties"
+
+function Install-ImageWithSdkManager {
+  if (-not (Test-Path $SdkManager)) { Say "  (sdkmanager not bundled; using direct download)"; return $false }
+  $javaExe = Join-Path $Jre "bin\java.exe"
+  if (-not (Test-Path $javaExe)) { Say "  (bundled JRE missing; using direct download)"; return $false }
+
+  $env:JAVA_HOME = $Jre
+  $env:PATH = "$Jre\bin;$env:PATH"
+  Say "  Using the official sdkmanager (bundled JRE) ..."
+  $answers = ("y`n" * 60)
+  # Try API 36 first, then step down so any still-supported image works.
+  foreach ($pkg in @("system-images;android-36;google_apis_playstore;x86_64",
+                     "system-images;android-35;google_apis_playstore;x86_64",
+                     "system-images;android-34;google_apis_playstore;x86_64")) {
+    Say "  sdkmanager --install $pkg"
+    try {
+      $answers | & $SdkManager --sdk_root="$Sdk" "$pkg" 2>&1 | Out-Host
+    } catch {
+      Say "  sdkmanager reported: $($_.Exception.Message)"
+    }
+    $apiTag = ($pkg -split ';')[1]
+    $candidateRel = "system-images\$apiTag\google_apis_playstore\x86_64"
+    if (Test-Path (Join-Path $Sdk "$candidateRel\source.properties")) {
+      Say "  Installed $pkg"
+      return $pkg
+    }
+  }
+  return $false
+}
+
+function Install-ImageByDownload {
+  # Fallback only: resolve the newest Play Store x86_64 image straight from
+  # Google's manifest, namespace-agnostic (the v0.1.2 parser assumed a layout).
+  $bases = @(
+    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml",
+    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-2.xml",
+    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-1.xml"
+  )
+  $found = @()
+  foreach ($b in $bases) {
+    try { [xml]$x = (New-Object System.Net.WebClient).DownloadString($b) } catch { continue }
+    $nodes = $x.SelectNodes("//*[local-name()='remotePackage']")
+    if (-not $nodes) { continue }
+    foreach ($n in $nodes) {
+      $pth = $n.GetAttribute("path")
+      if (-not $pth) { continue }
+      $found += $pth
+      if ($pth -match '^system-images;android-(\d+);google_apis_playstore;x86_64$') {
+        $arch = $n.SelectSingleNode(".//*[local-name()='archive'][*[local-name()='host-os']='windows']")
+        if (-not $arch) { $arch = $n.SelectSingleNode(".//*[local-name()='archive']") }
+        if (-not $arch) { continue }
+        $u = $arch.SelectSingleNode(".//*[local-name()='complete']/*[local-name()='url']")
+        if (-not $u) { continue }
+        return @{ api = [int]$Matches[1]; url = "https://dl.google.com/android/repository/" + $u.InnerText.Trim(); path = $pth }
+      }
+    }
+    break
+  }
+  if ($found.Count -gt 0) {
+    Say "  Available Play Store packages: $(($found | Select-Object -First 6) -join ' , ')"
+  } else {
+    Say "  Could not read any package list from dl.google.com."
+  }
+  return $null
+}
+
 if (-not (Test-Path $imageIni)) {
   Say ""
   Say "Downloading the Android 16 + Google Play system image (one time, ~1.3 GB)..."
   Say "  (Google's SDK licence means it cannot be bundled inside the installer.)"
-  New-Item -ItemType Directory -Force -Path $ImageDir | Out-Null
 
-  $manifestUrl = "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml"
-  $tmpZip = Join-Path $env:TEMP "droidpocket-sysimg.zip"
-  $downloaded = $false
-
-  try {
-    [xml]$xml = (New-Object System.Net.WebClient).DownloadString($manifestUrl)
-  } catch {
-    Fail "Could not reach dl.google.com to list system images. Check your connection/VPN and retry."
-  }
-
-  $pkg = $xml.sdkRepository.remotePackage |
-    Where-Object { $_.path -eq "system-images;android-36;google_apis_playstore;x86_64" } |
-    Select-Object -First 1
-  if (-not $pkg) {
-    # Fall back to any android-36 playstore x86_64 image
-    $pkg = $xml.sdkRepository.remotePackage |
-      Where-Object { $_.path -like "system-images;android-36;*x86_64*" } |
-      Select-Object -First 1
-  }
-  if (-not $pkg) { Fail "No Android 36 x86_64 Play Store image found in Google's repository." }
-
-  $archive = $pkg.archives.archive | Where-Object { $_.hostOs -eq "windows" } | Select-Object -First 1
-  if (-not $archive) { $archive = $pkg.archives.archive | Select-Object -First 1 }
-  $url = "https://dl.google.com/android/repository/" + $archive.url
-  Say "  $url"
-
-  try {
+  $installedPkg = Install-ImageWithSdkManager
+  if ($installedPkg) {
+    $apiTag = ($installedPkg -split ';')[1]
+    $ImageRel = "system-images\$apiTag\google_apis_playstore\x86_64"
+    $ImageDir = Join-Path $Sdk $ImageRel
+    $imageIni = Join-Path $ImageDir "source.properties"
+  } else {
+    $pick = Install-ImageByDownload
+    if (-not $pick) {
+      Fail "Could not obtain the Play Store system image automatically. Open an issue with this text, or install Android Studio once and copy 'system-images' into $Sdk"
+    }
+    $ImageRel = "system-images\android-$($pick.api)\google_apis_playstore\x86_64"
+    $ImageDir = Join-Path $Sdk $ImageRel
+    New-Item -ItemType Directory -Force -Path $ImageDir | Out-Null
+    Say "  Downloading $($pick.url)"
+    $tmpZip = Join-Path $env:TEMP "droidpocket-sysimg.zip"
     $client = New-Object System.Net.WebClient
-    $client.DownloadFile($url, $tmpZip)
-    $downloaded = $true
-  } catch {
-    Fail "Download failed: $($_.Exception.Message)"
-  }
-
-  if ($downloaded) {
+    $total = 0
+    Register-ObjectEvent -InputObject $client -EventName DownloadProgressChanged -Action {
+      $pct = if ($EventArgs.TotalBytesToReceive -gt 0) { [int](100 * $EventArgs.BytesReceived / $EventArgs.TotalBytesToReceive) } else { 0 }
+      if ($pct % 5 -eq 0) { Write-Host "    $pct%" }
+    } | Out-Null
+    $client.DownloadFile($pick.url, $tmpZip)
     $tmpDir = Join-Path $env:TEMP "droidpocket-sysimg"
     if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
     Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
     $src = Join-Path $tmpDir "x86_64"
-    if (-not (Test-Path $src)) { $src = Get-ChildItem $tmpDir -Directory | Select-Object -First 1 | ForEach-Object { $_.FullName } }
+    if (-not (Test-Path $src)) { $src = (Get-ChildItem $tmpDir -Directory | Select-Object -First 1).FullName }
     Copy-Item -Path (Join-Path $src "*") -Destination $ImageDir -Recurse -Force
     Remove-Item -Recurse -Force $tmpDir, $tmpZip -ErrorAction SilentlyContinue
-    Say "  System image installed."
+    $imageIni = Join-Path $ImageDir "source.properties"
   }
+
+  if (-not (Test-Path $imageIni)) { Fail "The system image finished downloading but is not readable at $ImageDir" }
+  Say "  System image ready."
 }
 
 # --------------------------------------------------------------------- AVD ---
@@ -166,6 +229,14 @@ target=android-36
 "@ | Set-Content -Path (Join-Path $AvdHome "$AvdName.ini") -Encoding ASCII
 
 $configPath = Join-Path $avdDir "config.ini"
+if (Test-Path $configPath) {
+  # A previous failed run may have written the AVD against a missing image path.
+  # Wildcard match instead of a regex so no backslash escaping is involved.
+  $wantLine = "image.sysdir.1=$($ImageRel.Replace('\', '/'))/"
+  $cfg = @(Get-Content $configPath | Where-Object { $_ -notlike 'image.sysdir.1=*' })
+  $cfg += $wantLine
+  $cfg | Set-Content -Path $configPath -Encoding ASCII
+}
 if (-not (Test-Path $configPath)) {
 @"
 AvdId=$AvdName
