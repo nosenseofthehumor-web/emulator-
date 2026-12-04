@@ -364,7 +364,15 @@ export interface AutoRung {
  * pipeline faster, it only makes it blurrier.
  */
 export const AUTO_LADDER: AutoRung[] = [
+  // Smooth rung: 960 stream (432x960 delivered). The pipeline's per-frame cost
+  // rises with motion (larger frames to transfer and encode), so 1280 can drop
+  // to 13-19 fps while swiping even with the guest idle. This rung is the
+  // fallback the governor steps down to when interaction is not smooth.
+  { preset: 'balanced', label: 'Smooth · 720x1600 panel · 960', panel: SHARP_PANEL },
+  // Sharp rung: the measured 26 fps config on static content. Starts here; the
+  // governor steps down to Smooth if swiping drops below the floor.
   { preset: 'fast', label: 'Sharp · 720x1600 panel · 1280', panel: SHARP_PANEL },
+  // Native rung: full 720x1600 delivered. Earned by holding the floor on Sharp.
   { preset: 'hd', label: 'Sharp+ · 720x1600 panel · native', panel: SHARP_PANEL },
 ];
 
@@ -383,10 +391,10 @@ export function autoLadder(emulator: boolean): AutoRung[] {
   return emulator ? AUTO_LADDER : AUTO_LADDER_CAPPED;
 }
 
-// Start at the bottom rung: the sharpest config measured at the frame-rate
-// ceiling (720x1600 render, 1280 stream, 26 fps). Native is earned by holding
-// the smoothness floor on this rung.
-export const AUTO_START_RUNG = 0;
+// Start at Sharp (1280): the sharpest config measured at the frame-rate ceiling
+// on static content. The governor steps down to Smooth if swiping is not smooth,
+// and up to native if Sharp holds comfortably.
+export const AUTO_START_RUNG = 1;
 
 /** Below this, a stream reads as a slideshow. Also the governor's floor. */
 export const MIN_SMOOTH_FPS = 25;
