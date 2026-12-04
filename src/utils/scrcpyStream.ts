@@ -1,5 +1,6 @@
 import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
+import { createFirstFrameGate } from './firstFrameGate';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
   DefaultServerPath,
@@ -534,6 +535,10 @@ export async function startScrcpySession({
   let lagMs = 0;
   let clockBase: { wall: number; pts: bigint } | null = null;
   let serverLog = '';
+  let disposed = false;
+  let audioPlayer: ScrcpyAudioPlayer | null = null;
+  const disposeAudio = () => audioPlayer?.dispose();
+  let frameGate: ReturnType<typeof createFirstFrameGate> | undefined;
 
   try {
     if (startup.signal.aborted) throw startup.signal.reason;
@@ -565,10 +570,24 @@ export async function startScrcpySession({
 
     const videoStream = await wait(client.videoStream, 'waiting for video metadata');
     const renderer = createFastRenderer(canvas);
+    // Metadata and SPS dimensions do not prove the decoder has displayed video.
+    // Keep this attempt in startup until the first frame has actually been drawn.
+    const gate = createFirstFrameGate(onError);
+    frameGate = gate;
+    const failStream = (reason: unknown) => gate.fail(new Error(
+      `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
+    ));
     preferLinearFiltering(canvas);
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
-      renderer,
+      renderer: {
+        setSize: (width, height) => renderer.setSize(width, height),
+        draw: async (frame) => {
+          if (disposed || startup.signal.aborted) return;
+          await renderer.draw(frame);
+          if (!disposed && !startup.signal.aborted) gate.drawn();
+        },
+      },
       hardwareAcceleration: 'prefer-hardware',
     });
 
@@ -614,8 +633,6 @@ export async function startScrcpySession({
       }, 1000);
     }
 
-    let disposed = false;
-    let audioPlayer: ScrcpyAudioPlayer | null = null;
     if (audio && client.audioStream) {
       void client.audioStream
         .then((meta) => {
@@ -661,20 +678,19 @@ export async function startScrcpySession({
           },
         })
       )
-      .catch((err) => {
-        if (!disposed) {
-          onError(
-            new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim())
-          );
-        }
-      });
+      .then(
+        () => failStream(new Error('Android video stream ended.')),
+        failStream,
+      );
 
-    void liveClient.exited.catch((err) => {
-      if (!disposed) {
-        onError(new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim()));
-      }
-    });
+    void liveClient.exited.then(
+      () => failStream(new Error('Android streaming server exited.')),
+      failStream,
+    );
 
+    await wait(gate.ready, 'waiting for the first decoded video frame', 12_000);
+    // The stream can end immediately after drawing; don't publish a dead session.
+    gate.start();
     clearTimeout(startupTimer);
     return {
       client: liveClient,
@@ -684,6 +700,7 @@ export async function startScrcpySession({
       dispose: async () => {
         if (disposed) return;
         disposed = true;
+        gate.dispose();
         signal?.removeEventListener('abort', cancelStartup);
         startup.abort();
         if (statsTimer) clearInterval(statsTimer);
@@ -702,6 +719,9 @@ export async function startScrcpySession({
       },
     };
   } catch (err) {
+    disposed = true;
+    frameGate?.dispose();
+    disposeAudio();
     clearTimeout(startupTimer);
     signal?.removeEventListener('abort', cancelStartup);
     startup.abort();
