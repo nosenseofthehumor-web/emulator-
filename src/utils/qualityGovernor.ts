@@ -77,7 +77,7 @@ const CEILING_RELAX_MS = 5 * 60_000;
  * noise of 26 fps, so trading a third of the sharpness for ~1 fps was a loss
  * every time it was taken.
  */
-const HARD_FPS_COLLAPSE = 15;
+const HARD_FPS_COLLAPSE = 20;
 
 export class QualityGovernor {
   rung: number;
@@ -197,10 +197,9 @@ export class QualityGovernor {
   }
 }
 
-// v3: the ladder changed shape (720x1600 panel + 1280/native instead of 1:1
-// 360x800/432x960), so a rung recorded by v2 points at the wrong preset. Start
-// clean on the proven sharp rung.
-const KEY_PREFIX = 'droidpocket_auto_quality_v3:';
+// v4: the ladder gained a Smooth rung below Sharp (960/1280/native), so a rung
+// recorded by v3 points at the wrong preset. Start clean on Sharp.
+const KEY_PREFIX = 'droidpocket_auto_quality_v4:';
 
 export interface SavedAutoQuality {
   rung: number;
