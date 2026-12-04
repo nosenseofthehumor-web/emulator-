@@ -196,7 +196,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
-  const [streamStats, setStreamStats] = useState<{
+  type StreamStats = {
     fps: number;
     rx: number;
     skipped: number;
@@ -204,7 +204,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     h: number;
     kbps: number;
     lagMs: number;
-  } | null>(null);
+  };
+  const [streamStats, setStreamStats] = useState<StreamStats | null>(null);
   // Rung on the Auto ladder. Changing it restarts the stream at the new preset.
   // 1:1 rungs resize the Android panel, which is safe on the emulator and
   // disruptive on a real phone, so the ladder is chosen once the device type is
@@ -216,8 +217,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   });
   const governorRef = useRef<QualityGovernor | null>(null);
   // Live copy of the latest stats: the motion test samples this faster than React
-  // re-renders, and a stale closure would report the wrong number.
-  const latestStatsRef = useRef<{ fps: number } | null>(null);
+  // re-renders, and the doctor reads it at print time so its `stream:` line
+  // describes the session as it is when the line is written, not as it was when
+  // Doctor was pressed ~15 s earlier.
+  const latestStatsRef = useRef<StreamStats | null>(null);
   // True while the doctor is driving the screen itself. Its injected swipes look
   // exactly like a user drag, and feeding them to the governor meant that
   // pressing "Doctor" could cost a rung of sharpness.
@@ -388,8 +391,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               onError: (err) => fallBackToCapture(shortError(err)),
               onStats: (stats) => {
                 if (!cancelled) {
-                  latestStatsRef.current = { fps: stats.fps };
-                  setStreamStats({
+                  const next: StreamStats = {
                     fps: stats.fps,
                     rx: stats.rx,
                     skipped: stats.skipped,
@@ -397,7 +399,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                     h: stats.height,
                     kbps: stats.kbps,
                     lagMs: stats.lagMs,
-                  });
+                  };
+                  latestStatsRef.current = next;
+                  setStreamStats(next);
                 }
               },
             });
@@ -836,10 +840,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     // applies the new one starts after the probe). Sampling them back-to-back
     // keeps the two lines describing the same session.
     lines.push(await probe('panel', 'wm size; wm density'));
+    // Read the live stats, not the `streamStats` closure: that state was captured
+    // when Doctor was pressed, and the report takes ~15 s to build. Printing the
+    // press-time snapshot next to a motion test measured 15 s later produced
+    // contradictions (a stale 14 fps beside a live 25 fps) that looked like a
+    // pipeline fault when the stream had simply recovered in the meantime.
+    const liveStats = latestStatsRef.current ?? streamStats;
     lines.push(
       `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
-        streamStats
-          ? `${streamStats.fps} fps / ${streamStats.rx} pkt / ${streamStats.kbps} kbps / ${streamStats.w}x${streamStats.h} / lag ${Math.round(streamStats.lagMs)} ms / skipped ${streamStats.skipped}`
+        liveStats
+          ? `${liveStats.fps} fps / ${liveStats.rx} pkt / ${liveStats.kbps} kbps / ${liveStats.w}x${liveStats.h} / lag ${Math.round(liveStats.lagMs)} ms / skipped ${liveStats.skipped}`
           : 'no session'
       }`
     );
