@@ -118,11 +118,22 @@ jobs:
           Copy-Item cloud-android/windows/setup.ps1 stage/setup.ps1
           "${{ steps.ver.outputs.version }}" | Set-Content -Path stage/version.txt -Encoding ASCII
 
+          # Fallback for anyone who ends up with an extracted folder instead of a
+          # running installer (or who extracts manually).
+          $cmd = @(
+            '@echo off',
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"',
+            'if errorlevel 1 pause'
+          ) -join "`r`n"
+          Set-Content -Path stage/DroidPocket.cmd -Value $cmd -Encoding ASCII
+
           $readme = @(
             'DroidPocket for Windows - Android 16 + Google Play in your browser',
             '==================================================================',
             '',
             '1. Double-click DroidPocket-Setup.exe',
+            '   (If you got a folder instead: double-click DroidPocket.cmd, or',
+            '    right-click setup.ps1 -> Run with PowerShell.)',
             '2. First run downloads the Android 16 Play Store system image (~1.3 GB, once).',
             '3. Your browser opens already connected to the local emulator.',
             '',
@@ -146,27 +157,57 @@ jobs:
             $sevenZip = "C:\Program Files\7-Zip\7z.exe"
             if (-not (Test-Path $sevenZip)) { throw "7-Zip not found on the runner" }
 
+            # CRITICAL: "7z.sfx" is only a plain extractor - it silently ignores
+            # RunProgram and just unpacks the payload (that is the v0.1.0 bug).
+            # The installer-capable modules (7zSD.sfx / 7zS.sfx) ship in the
+            # separate "7-Zip Extra" package.
+            Write-Host "Fetching 7-Zip Extra (installer SFX modules) ..."
+            $dl = Invoke-WebRequest -Uri "https://www.7-zip.org/download.html" -UseBasicParsing
+            $m = [regex]::Match($dl.Content, 'a/(7z[0-9]+-extra\.7z)')
+            if (-not $m.Success) { throw "could not find the 7-Zip Extra download link" }
+            $extraName = $m.Groups[1].Value
+            $extraUrl = "https://www.7-zip.org/a/$extraName"
+            Write-Host "  $extraUrl"
+            Invoke-WebRequest -Uri $extraUrl -OutFile extra.7z -UseBasicParsing
+            & $sevenZip x extra.7z -oextra -y | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "failed to extract 7-Zip Extra" }
+
+            $sfxModule = $null
+            foreach ($candidate in @("extra/x64/7zSD.sfx", "extra/7zSD.sfx", "extra/7zS.sfx", "extra/x64/7zS.sfx")) {
+              if (Test-Path $candidate) { $sfxModule = (Resolve-Path $candidate).Path; break }
+            }
+            if (-not $sfxModule) { throw "no installer SFX module (7zSD.sfx/7zS.sfx) in 7-Zip Extra" }
+            Write-Host "Using installer SFX module: $sfxModule ($([math]::Round((Get-Item $sfxModule).Length/1KB,1)) KB)"
+            Write-Host "::notice title=release-windows-sfxmodule::$([System.IO.Path]::GetFileName($sfxModule))"
+
             & $sevenZip a -t7z -mx=1 payload.7z ".\stage\*" | Out-Null
             if (-not (Test-Path payload.7z)) { throw "payload.7z was not created" }
 
+            # GUIMode 2 = no extraction dialog; RunProgram starts setup.ps1 which
+            # relocates itself to %LOCALAPPDATA%\DroidPocket and relaunches detached.
             $sfxConfig = @(
               ';!@Install@!UTF-8!',
               'Title="DroidPocket for Windows"',
-              'BeginPrompt="Install and start Android 16 + Google Play?"',
               'RunProgram="powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1"',
               'GUIMode="2"',
               ';!@InstallEnd@!'
             ) -join "`r`n"
-            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig, (New-Object System.Text.UTF8Encoding($false)))
-
-            $sfxModule = "C:\Program Files\7-Zip\7z.sfx"
-            if (-not (Test-Path $sfxModule)) { throw "7z.sfx not found" }
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
 
             cmd /c copy /b "$sfxModule" + sfx.txt + payload.7z DroidPocket-Setup.exe | Out-Null
             if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not created" }
 
+            # Fail loudly if the installer config is not actually at the head of the file.
+            $head = [System.IO.File]::ReadAllBytes("DroidPocket-Setup.exe")[0..4095]
+            $headText = [System.Text.Encoding]::ASCII.GetString($head)
+            if ($headText -notmatch 'Install@') { throw "SFX config block missing from the exe header - wrong SFX module" }
+            Write-Host "SFX header verified (installer config present)."
+
             $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
-            Write-Host "DroidPocket-Setup.exe = $mb MB"
+            $sha = (Get-FileHash DroidPocket-Setup.exe -Algorithm SHA256).Hash.ToLower()
+            Write-Host "DroidPocket-Setup.exe = $mb MB  sha256=$sha"
+            "$sha  DroidPocket-Setup.exe" | Set-Content -Path DroidPocket-Setup.exe.sha256 -Encoding ASCII
+            Write-Host "::notice title=release-windows-exe::$mb MB sha256=$sha"
             if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
           } catch {
             Write-Host "::error title=release-windows-sfx::$($_.Exception.Message)"
@@ -194,8 +235,8 @@ jobs:
           Set-Content -Path notes.md -Value $notes -Encoding UTF8
           gh release view $v 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $v DroidPocket-Setup.exe --clobber
+            gh release upload $v DroidPocket-Setup.exe DroidPocket-Setup.exe.sha256 --clobber
             gh release edit $v --notes-file notes.md
           } else {
-            gh release create $v DroidPocket-Setup.exe --title "DroidPocket for Windows $v" --notes-file notes.md
+            gh release create $v DroidPocket-Setup.exe DroidPocket-Setup.exe.sha256 --title "DroidPocket for Windows $v" --notes-file notes.md
           }
