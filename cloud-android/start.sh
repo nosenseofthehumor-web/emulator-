@@ -14,9 +14,14 @@ ARCH="$(uname -m)"
 ANDROID_VERSION="${ANDROID_VERSION:-16}"
 ANDROID_API="${ANDROID_API:-36}"
 USE_PLAYSTORE="${USE_PLAYSTORE:-1}"
-EMU_WIDTH="${EMU_WIDTH:-720}"
-EMU_HEIGHT="${EMU_HEIGHT:-1560}"
-EMU_DPI="${EMU_DPI:-300}"
+# The AVD's *physical* panel is what SwiftShader clears, composites and blits
+# every frame; `wm size` only changes what apps draw into it. With a 720x1560
+# panel and no GPU, that is 1.12 MP of host-side software rasterisation per frame
+# no matter how small the streamed video is -- which matches the ~34 ms per frame
+# cost that no resolution change moved. Default to the panel we actually stream.
+EMU_WIDTH="${EMU_WIDTH:-360}"
+EMU_HEIGHT="${EMU_HEIGHT:-800}"
+EMU_DPI="${EMU_DPI:-160}"
 FPS="${FPS:-60}"
 
 echo "=================================================================="
@@ -74,9 +79,12 @@ apply_runtime_tuning() {
   # There is no GPU on the CI runner: every pixel is drawn by SwiftShader on the
   # vCPU, and then encoded by a software H.264 encoder. 1080x2400 is ~2.3x the
   # pixels of 720x1600 for no visible benefit at 720p streaming.
+  # Reset any display override inherited from the snapshot or a previous
+  # session. The AVD's own geometry is now the small panel we actually stream, so
+  # an override would only re-expand it.
   timeout 10 "$ADB_BIN" -s "$SERIAL" shell '
-    wm size 720x1600 2>/dev/null || true
-    wm density 320 2>/dev/null || true
+    wm size reset 2>/dev/null || true
+    wm density reset 2>/dev/null || true
     cmd media_session volume --stream 3 --set 15 2>/dev/null || true
     media volume --stream 3 --set 15 2>/dev/null || true
     settings put system volume_music 15 2>/dev/null || true
