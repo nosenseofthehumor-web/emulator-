@@ -880,8 +880,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               {isScrcpyWebCodecsSupported() && (
                 <>
-                  <option value="scrcpy-turbo">60 FPS · Turbo (1.2k)</option>
-                  <option value="scrcpy-fast">60 FPS · Smooth (1.9k)</option>
+                  <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
+                  <option value="scrcpy-fast">60 FPS · Sharp (1.3k)</option>
                   <option value="scrcpy-hd">60 FPS · HD (native)</option>
                 </>
               )}
