@@ -128,8 +128,9 @@ const PRESETS: Record<
   balanced: {
     maxSize: 960,
     videoBitRate: 3_500_000,
-    maxFps: 30,
-    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+    // 25 fps cap and 1s keyframes: same smooth-pacing treatment as fast/hd.
+    maxFps: 25,
+    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
   // 1:1 with a 360x800 Android panel. Same encode cost as turbo (~0.3 MP per
   // frame) but nothing is downscaled, so text is genuinely sharp instead of
@@ -152,16 +153,22 @@ const PRESETS: Record<
   fast: {
     maxSize: 1280,
     videoBitRate: 5_000_000,
-    maxFps: 30,
-    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+    // 25 fps cap: the pipeline sustains ~22-25 at this size, so asking for 30
+    // makes the encoder overshoot and jitter. Capping at the sustainable rate
+    // gives steady pacing instead of bursts. 1s keyframes recover faster from
+    // any dropped frame, which reads as stutter if the interval is 2s.
+    maxFps: 25,
+    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
   hd: {
     // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
     // Heaviest option; the fps chip tells you whether the machine can afford it.
     maxSize: 0,
     videoBitRate: 10_000_000,
-    maxFps: 30,
-    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+    // Capped at 25 fps and 1s keyframes for the same reason as fast: steady
+    // pacing at the sustainable rate beats chasing 30 and stuttering.
+    maxFps: 25,
+    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
   safe: {
     maxSize: 960,
