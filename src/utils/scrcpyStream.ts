@@ -1,6 +1,10 @@
 import type { Adb } from '@yume-chan/adb';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
-import { DefaultServerPath, type ScrcpyControlMessageWriter } from '@yume-chan/scrcpy';
+import {
+  DefaultServerPath,
+  type ScrcpyControlMessageWriter,
+  type ScrcpyMediaStreamPacket,
+} from '@yume-chan/scrcpy';
 import {
   BitmapVideoFrameRenderer,
   WebCodecsVideoDecoder,
@@ -65,8 +69,19 @@ export interface StartScrcpyOptions {
   lowLatencyCodecOpts?: boolean;
   onResize: (width: number, height: number) => void;
   onError: (err: Error) => void;
-  /** Called about once a second with the decoded frame rate. */
-  onStats?: (stats: { fps: number; width: number; height: number }) => void;
+  /**
+   * Called about once a second. `rx` is video packets received from the phone,
+   * `skipped` is frames the browser decoder threw away. Comparing them says
+   * whether a low frame rate comes from the phone (rx low) or the browser
+   * (rx high, fps low).
+   */
+  onStats?: (stats: {
+    fps: number;
+    rx: number;
+    skipped: number;
+    width: number;
+    height: number;
+  }) => void;
 }
 
 export function isScrcpyWebCodecsSupported(): boolean {
@@ -249,6 +264,7 @@ export async function startScrcpySession({
   let decoder: WebCodecsVideoDecoder | undefined;
   let removeResizeListener: (() => void) | undefined;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
+  let rxPackets = 0;
   let serverLog = '';
 
   try {
@@ -290,16 +306,29 @@ export async function startScrcpySession({
     // of whether the chosen quality is actually sustainable.
     if (onStats) {
       let lastFrames = decoder.framesRendered;
+      let lastSkipped = decoder.framesSkipped;
+      let lastRx = rxPackets;
       let lastAt = performance.now();
       statsTimer = setInterval(() => {
         const now = performance.now();
         const elapsed = (now - lastAt) / 1000;
         if (elapsed < 0.2) return;
         const frames = decoder?.framesRendered ?? lastFrames;
+        const skippedTotal = decoder?.framesSkipped ?? lastSkipped;
         const fps = Math.max(0, Math.round((frames - lastFrames) / elapsed));
+        const shots = Math.max(0, Math.round((rxPackets - lastRx) / elapsed));
+        const skipped = Math.max(0, skippedTotal - lastSkipped);
         lastFrames = frames;
+        lastSkipped = skippedTotal;
+        lastRx = rxPackets;
         lastAt = now;
-        onStats({ fps, width: decoder?.width ?? 0, height: decoder?.height ?? 0 });
+        onStats({
+          fps,
+          rx: shots,
+          skipped,
+          width: decoder?.width ?? 0,
+          height: decoder?.height ?? 0,
+        });
       }, 1000);
     }
 
@@ -320,11 +349,28 @@ export async function startScrcpySession({
     const liveDecoder = decoder;
     const liveRemoveResize = removeResizeListener;
 
-    void videoStream.stream.pipeTo(liveDecoder.writable).catch((err) => {
-      if (!disposed) {
-        onError(new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim()));
-      }
-    });
+    // Count packets on the way to the decoder so a low frame rate can be
+    // attributed to the phone (few packets) or the browser (many, few rendered).
+    const decoderWriter = liveDecoder.writable.getWriter();
+    void videoStream.stream
+      .pipeTo(
+        new AdbWritableStream<ScrcpyMediaStreamPacket>({
+          async write(chunk) {
+            if (chunk.type === 'data') rxPackets += 1;
+            await decoderWriter.write(chunk);
+          },
+          close() {
+            return decoderWriter.close();
+          },
+        })
+      )
+      .catch((err) => {
+        if (!disposed) {
+          onError(
+            new Error(`${err instanceof Error ? err.message : String(err)} ${serverLog}`.trim())
+          );
+        }
+      });
 
     void liveClient.exited.catch((err) => {
       if (!disposed) {
