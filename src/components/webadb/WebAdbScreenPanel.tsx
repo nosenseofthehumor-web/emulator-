@@ -35,10 +35,14 @@ import {
 } from 'lucide-react';
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
+  AUTO_LADDER,
+  AUTO_START_RUNG,
   CRISP_PANELS,
+  MIN_SMOOTH_FPS,
   bridgeHost,
   isCrispMode,
   isScrcpyWebCodecsSupported,
+  presetForMode,
   targetFpsForMode,
   preferredStreamMode,
   rememberStreamMode,
@@ -46,6 +50,11 @@ import {
   type ScrcpySession,
   startScrcpySession,
 } from '../../utils/scrcpyStream';
+import {
+  QualityGovernor,
+  loadAutoQuality,
+  saveAutoQuality,
+} from '../../utils/qualityGovernor';
 import { runAdbShell } from '../../utils/webAdb';
 import { SharpenOverlay } from './SharpenOverlay';
 import { AppLauncher } from './AppLauncher';
@@ -62,6 +71,7 @@ import {
 } from '../../utils/webAdb';
 
 type StreamMode =
+  | 'scrcpy-auto'
   | 'scrcpy-turbo'
   | 'scrcpy-crisp'
   | 'scrcpy-crisp-m'
@@ -187,9 +197,18 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     skipped: number;
     w: number;
     h: number;
+    kbps: number;
+    lagMs: number;
   } | null>(null);
-  const lowFpsReadingsRef = useRef(0);
-  const autoDowngradedRef = useRef(false);
+  // Rung on the Auto ladder. Changing it restarts the stream at the new preset.
+  const [autoRung, setAutoRung] = useState(() => {
+    const saved = loadAutoQuality(bridgeHost(), AUTO_LADDER.length);
+    return saved ? Math.min(saved.rung, saved.ceiling) : AUTO_START_RUNG;
+  });
+  const governorRef = useRef<QualityGovernor | null>(null);
+  // Finger moves since the last stats tick: lets the governor tell a busy screen
+  // (judge fps) from an idle one (do not).
+  const dragMovesRef = useRef(0);
   // Bumped after the Android panel is resized so the stream reconnects at the
   // new resolution instead of waiting for the next manual change.
   const [panelNonce, setPanelNonce] = useState(0);
@@ -218,6 +237,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
   const webUsbOk = isWebUsbSupported();
   const isScrcpyMode = streamMode.startsWith('scrcpy-');
+
+  // Stable identity so the sharpen overlay is not torn down and rebuilt on every
+  // render. Lets it skip the full-resolution texture upload when nothing moved.
+  const getDecodedFrameCount = useCallback(
+    () => scrcpySessionRef.current?.decoder.framesRendered ?? 0,
+    []
+  );
 
   const enqueueControl = useCallback((fn: () => Promise<void>) => {
     controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
@@ -253,13 +279,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
-      const basePreset: ScrcpyPreset = isCrispMode(streamMode)
-        ? 'crisp'
-        : streamMode === 'scrcpy-hd'
-          ? 'hd'
-          : streamMode === 'scrcpy-fast'
-            ? 'fast'
-            : 'turbo';
+      const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung);
       const attempts: Array<{
         preset: ScrcpyPreset;
         audio: boolean;
@@ -323,6 +343,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                     skipped: stats.skipped,
                     w: stats.width,
                     h: stats.height,
+                    kbps: stats.kbps,
+                    lagMs: stats.lagMs,
                   });
                 }
               },
@@ -375,35 +397,87 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung]);
 
-  // If the phone's encoder cannot sustain the chosen quality it silently drops
-  // frames, which reads as stutter. Step down once to Turbo and say so.
+  // Quality governor. Auto walks the ladder up and down; the manual Sharp / HD
+  // modes get the same watchdog but may only step down, and say so. Judging uses
+  // signals that do not depend on how busy the screen is (see qualityGovernor),
+  // so an idle home screen is never mistaken for a stall.
+  const guardedRung = streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd'
+    ? AUTO_LADDER.length - 1
+    : -1;
+  const governedMode = streamMode === 'scrcpy-auto' || guardedRung >= 0;
+  const governedRung = streamMode === 'scrcpy-auto' ? autoRung : guardedRung;
+
+  // A new session (mode switch, rung change, reconnect) starts a fresh warm-up.
   useEffect(() => {
-    if (!isScrcpyMode || !streamStats) return;
-    if (streamMode === 'scrcpy-turbo' || autoDowngradedRef.current) return;
-    // Judge against what this mode actually asked for: a 30 fps mode holding
-    // 27 fps is healthy, not a failure to drop to Turbo over.
-    const target = targetFpsForMode(streamMode);
-    const belowTarget = streamStats.fps > 0 && streamStats.fps < target * 0.7;
-    // rx >= fps means the packets are arriving and the browser is the bottleneck;
-    // shrinking the video would not help then.
-    const phoneIsStarving = streamStats.rx < target * 0.7 || streamStats.rx <= streamStats.fps * 1.25;
-    if (belowTarget && phoneIsStarving) {
-      lowFpsReadingsRef.current += 1;
-      if (lowFpsReadingsRef.current >= 3) {
-        lowFpsReadingsRef.current = 0;
-        autoDowngradedRef.current = true;
-        setStreamMode('scrcpy-turbo');
-        setLastActiveMode('scrcpy-turbo');
-        setStreamNote(
-          `Encoder could not sustain that quality (${streamStats.fps} fps) — switched to Turbo to stop the stutter. Pick a mode above to override.`
-        );
-      }
-    } else {
-      lowFpsReadingsRef.current = 0;
+    if (!governedMode) {
+      governorRef.current = null;
+      return;
     }
-  }, [isScrcpyMode, streamMode, streamStats]);
+    const top = AUTO_LADDER.length - 1;
+    const saved = loadAutoQuality(bridgeHost(), AUTO_LADDER.length);
+    // Auto honours a remembered ceiling but never below the rung the stream is
+    // actually running, or governor and picture would disagree about where we
+    // are. A manual preset is treated as "one rung above the top": the first
+    // step down then lands on turbo, which is what a user expects after Sharp
+    // or HD fails — not on the cheapest rung.
+    const ceiling =
+      streamMode === 'scrcpy-auto'
+        ? Math.max(governedRung, Math.min(saved?.ceiling ?? top, top))
+        : top;
+    const gov = new QualityGovernor(
+      {
+        rungs: AUTO_LADDER.length,
+        targetFps: MIN_SMOOTH_FPS,
+        ceiling,
+        allowUp: streamMode === 'scrcpy-auto',
+      },
+      streamMode === 'scrcpy-auto' ? governedRung : top,
+      performance.now()
+    );
+    governorRef.current = gov;
+    dragMovesRef.current = 0;
+    return () => {
+      governorRef.current = null;
+    };
+  }, [governedMode, streamMode, governedRung, panelNonce]);
+
+  useEffect(() => {
+    const gov = governorRef.current;
+    if (!gov || !streamStats || !isScrcpyMode) return;
+    const moves = dragMovesRef.current;
+    dragMovesRef.current = 0;
+    const decision = gov.sample({
+      fps: streamStats.fps,
+      rx: streamStats.rx,
+      skipped: streamStats.skipped,
+      lagMs: streamStats.lagMs,
+      // A few distinct moves in the last second = a finger on the glass.
+      dragging: moves >= 6,
+      nowMs: performance.now(),
+    });
+    if (decision.action === 'hold') return;
+    const label = AUTO_LADDER[gov.rung].label;
+    if (streamMode !== 'scrcpy-auto') {
+      // Manual Sharp / HD could not hold up: hand over to Auto below it instead
+      // of leaving the user on a slideshow.
+      setStreamMode('scrcpy-auto');
+      setLastActiveMode('scrcpy-auto');
+      rememberStreamMode('scrcpy-auto');
+      setStreamNote(
+        `That quality could not be sustained (${decision.reason}). Auto switched to ${label} to stop the stutter.`
+      );
+    } else {
+      setStreamNote(
+        decision.action === 'down'
+          ? `Auto lowered quality to ${label}: ${decision.reason}.`
+          : `Auto raised quality to ${label}: ${decision.reason}.`
+      );
+    }
+    saveAutoQuality(bridgeHost(), { rung: gov.rung, ceiling: gov.ceiling });
+    setAutoRung(gov.rung);
+  }, [streamStats, isScrcpyMode, streamMode]);
 
   /**
    * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
@@ -451,10 +525,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     lines.push(
       `browser: ${navigator.userAgent.slice(0, 120)}`
     );
-    lines.push(`stream: ${streamMode} · ${streamStats ? `${streamStats.fps} fps / ${streamStats.rx} pkt` : 'no session'}`);
+    lines.push(
+      `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${AUTO_LADDER[autoRung].label})` : ''} · ${
+        streamStats
+          ? `${streamStats.fps} fps / ${streamStats.rx} pkt / ${streamStats.kbps} kbps / ${streamStats.w}x${streamStats.h} / lag ${Math.round(streamStats.lagMs)} ms / skipped ${streamStats.skipped}`
+          : 'no session'
+      }`
+    );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -683,6 +763,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const down = pointerDownRef.current;
     if (!adb || !down) return;
+    dragMovesRef.current += 1;
     updateTouchIndicator(e.clientX, e.clientY);
 
     // Ignore tiny wobble so a tap stays a clean single touch instead of turning into a drag.
@@ -934,7 +1015,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {isScrcpyMode && streamStats && streamStats.fps > 0 && (
               <span
-                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser`}
+                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${AUTO_LADDER[autoRung].label}` : ''}`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
                   streamStats.fps >= targetFpsForMode(streamMode) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
@@ -1051,9 +1132,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   <option value="scrcpy-crisp">Crisp · 360x800 (1:1)</option>
                   <option value="scrcpy-crisp-m">Crisp M · 432x960 (1:1)</option>
                   <option value="scrcpy-crisp-l">Crisp L · 540x1200 (1:1)</option>
+                  <option value="scrcpy-auto">Auto · adapts to your connection</option>
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
-                  <option value="scrcpy-fast">60 FPS · Sharp (1.3k)</option>
-                  <option value="scrcpy-hd">60 FPS · HD (native)</option>
+                  <option value="scrcpy-fast">30 FPS · Sharp (1.3k)</option>
+                  <option value="scrcpy-hd">30 FPS · HD (native)</option>
                 </>
               )}
               <option value="fb-12">Capture · 12 FPS</option>
@@ -1509,7 +1591,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   }}
                   className="w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none outline-none"
                 />
-                <SharpenOverlay source={canvasRef} enabled={sharpenEnabled && isScrcpyMode} />
+                <SharpenOverlay
+                  source={canvasRef}
+                  enabled={sharpenEnabled && isScrcpyMode}
+                  getFrameCount={getDecodedFrameCount}
+                />
                 {doctorOpen && (
                   <div
                     className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"

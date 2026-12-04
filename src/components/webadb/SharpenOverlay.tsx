@@ -18,9 +18,18 @@ import { useEffect, type RefObject } from 'react';
 export function SharpenOverlay({
   source,
   enabled,
+  getFrameCount,
 }: {
   source: RefObject<HTMLCanvasElement | null>;
   enabled: boolean;
+  /**
+   * Number of video frames decoded so far. When given, the overlay only
+   * re-uploads and re-draws when a new frame arrived (or the panel resized)
+   * instead of on every display refresh. At a 30 fps stream on a 60 Hz screen
+   * that halves the GPU work; on a static screen it removes it entirely, which
+   * matters because the upload is a full-resolution texture copy.
+   */
+  getFrameCount?: () => number;
 }) {
   useEffect(() => {
     const initial = source.current;
@@ -122,6 +131,11 @@ export function SharpenOverlay({
 
     let raf = 0;
     let disposed = false;
+    let lastFrameCount = -1;
+    let lastSrcW = 0;
+    let lastSrcH = 0;
+    let lastBoxW = 0;
+    let lastBoxH = 0;
 
     const render = () => {
       if (disposed) return;
@@ -140,10 +154,31 @@ export function SharpenOverlay({
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const width = Math.round(rect.width * dpr);
       const height = Math.round(rect.height * dpr);
-      if (canvas.width !== width || canvas.height !== height) {
+      const resized = canvas.width !== width || canvas.height !== height;
+      if (resized) {
         canvas.width = width;
         canvas.height = height;
         gl.viewport(0, 0, width, height);
+      }
+
+      // Nothing new to show: the canvas keeps displaying the last frame we drew,
+      // so skip the texture upload and the draw call entirely.
+      if (getFrameCount) {
+        const frameCount = getFrameCount();
+        const unchanged =
+          lastFrameCount !== -1 &&
+          frameCount === lastFrameCount &&
+          srcW === lastSrcW &&
+          srcH === lastSrcH &&
+          width === lastBoxW &&
+          height === lastBoxH &&
+          !resized;
+        if (unchanged) return;
+        lastFrameCount = frameCount;
+        lastSrcW = srcW;
+        lastSrcH = srcH;
+        lastBoxW = width;
+        lastBoxH = height;
       }
 
       // Letterbox exactly like `object-contain` on the source canvas.
@@ -170,7 +205,7 @@ export function SharpenOverlay({
       cancelAnimationFrame(raf);
       canvas.remove();
     };
-  }, [source, enabled]);
+  }, [source, enabled, getFrameCount]);
 
   return null;
 }
