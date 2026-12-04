@@ -45,40 +45,68 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $sdk = "stage/sdk"
-          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+          try {
+            $sdk = "stage/sdk"
+            New-Item -ItemType Directory -Force -Path $sdk | Out-Null
 
-          # cmdline-tools gives us a reliable way to fetch the right emulator build
-          # (parsing repository2-3.xml by hand is brittle).
-          $ctUrl = "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip"
-          Write-Host "Downloading cmdline-tools ..."
-          Invoke-WebRequest -Uri $ctUrl -OutFile ct.zip
-          Expand-Archive -Path ct.zip -DestinationPath "$sdk/cmdline-tools" -Force
-          Rename-Item "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+            # Java: use whatever is on PATH. Do NOT guess JAVA_HOME - the runner
+            # layout differs between images and a wrong value breaks sdkmanager.
+            java -version 2>&1 | Write-Host
+            Write-Host "JAVA_HOME (inherited): $env:JAVA_HOME"
 
-          $env:JAVA_HOME = (Get-ChildItem "C:\Program Files\Java","C:\hostedtoolcache\windows\Java" -Directory -ErrorAction SilentlyContinue |
-                            Select-Object -First 1).FullName
-          $sdkmanager = "$sdk/cmdline-tools/latest/bin/sdkmanager.bat"
-          Write-Host "Installing emulator + platform-tools ..."
-          "y`ny`ny`ny`ny`ny`n" | & $sdkmanager --sdk_root=$sdk --licenses | Out-Null
-          & $sdkmanager --sdk_root=$sdk "platform-tools" "emulator"
-          if (-not (Test-Path "$sdk/emulator/emulator.exe")) { throw "emulator.exe missing after sdkmanager" }
-          Remove-Item -Recurse -Force "$sdk/cmdline-tools"   # not needed at runtime
-          Remove-Item -Force ct.zip
+            $ctUrl = "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip"
+            Write-Host "Downloading $ctUrl"
+            Invoke-WebRequest -Uri $ctUrl -OutFile ct.zip
+            Write-Host "cmdline-tools zip: $([math]::Round((Get-Item ct.zip).Length/1MB,1)) MB"
+            Expand-Archive -Path ct.zip -DestinationPath "$sdk/cmdline-tools" -Force
+            if (Test-Path "$sdk/cmdline-tools/cmdline-tools") {
+              Rename-Item "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+            }
+            $sdkmanager = "$sdk/cmdline-tools/latest/bin/sdkmanager.bat"
+            if (-not (Test-Path $sdkmanager)) { throw "sdkmanager.bat not found at $sdkmanager" }
+
+            Write-Host "Accepting SDK licences ..."
+            $answers = ("y`n" * 30)
+            $answers | & $sdkmanager --sdk_root=$sdk --licenses 2>&1 | Out-Host
+            Write-Host "licences exit=$LASTEXITCODE (non-zero is tolerated; we re-run with explicit yes below)"
+
+            Write-Host "Installing platform-tools + emulator ..."
+            $answers | & $sdkmanager --sdk_root=$sdk "platform-tools" "emulator" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "sdkmanager exited $LASTEXITCODE" }
+
+            if (-not (Test-Path "$sdk/emulator/emulator.exe")) { throw "emulator.exe missing after sdkmanager" }
+            if (-not (Test-Path "$sdk/platform-tools/adb.exe")) { throw "adb.exe missing after sdkmanager" }
+
+            Remove-Item -Recurse -Force "$sdk/cmdline-tools"
+            Remove-Item -Force ct.zip
+            $size = [math]::Round(((Get-ChildItem $sdk -Recurse -File | Measure-Object Length -Sum).Sum)/1MB,1)
+            Write-Host "SDK payload: $size MB"
+            Write-Host "::notice title=release-windows::SDK ready ($size MB)"
+          } catch {
+            Write-Host "::error title=release-windows-sdk::$($_.Exception.Message)"
+            Write-Host $_.ScriptStackTrace
+            throw
+          }
 
       - name: Download portable Node.js
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $index = Invoke-RestMethod "https://nodejs.org/dist/index.json"
-          $rel = $index | Where-Object { $_.version -like "v22.*" -and $_.files -contains "win-x64-zip" } | Select-Object -First 1
-          if (-not $rel) { $rel = $index | Where-Object { $_.files -contains "win-x64-zip" } | Select-Object -First 1 }
-          $zip = "node-$($rel.version)-win-x64.zip"
-          Write-Host "Node $($rel.version)"
-          Invoke-WebRequest -Uri "https://nodejs.org/dist/$($rel.version)/$zip" -OutFile node.zip
-          Expand-Archive -Path node.zip -DestinationPath node-tmp -Force
-          Move-Item "node-tmp/node-$($rel.version)-win-x64" "stage/node"
-          Remove-Item -Recurse -Force node-tmp, node.zip
+          try {
+            $ErrorActionPreference = "Stop"
+            $index = Invoke-RestMethod "https://nodejs.org/dist/index.json"
+            $rel = $index | Where-Object { $_.version -like "v22.*" -and $_.files -contains "win-x64-zip" } | Select-Object -First 1
+            if (-not $rel) { $rel = $index | Where-Object { $_.files -contains "win-x64-zip" } | Select-Object -First 1 }
+            $zip = "node-$($rel.version)-win-x64.zip"
+            Write-Host "Node $($rel.version)"
+            Invoke-WebRequest -Uri "https://nodejs.org/dist/$($rel.version)/$zip" -OutFile node.zip
+            Expand-Archive -Path node.zip -DestinationPath node-tmp -Force
+            Move-Item "node-tmp/node-$($rel.version)-win-x64" "stage/node"
+            Remove-Item -Recurse -Force node-tmp, node.zip
+          } catch {
+            Write-Host "::error title=release-windows-node::$($_.Exception.Message)"
+            Write-Host $_.ScriptStackTrace
+            throw
+          }
 
       - name: Assemble payload
         shell: pwsh
@@ -111,32 +139,38 @@ jobs:
       - name: Build self-extracting DroidPocket-Setup.exe
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
-          if (-not (Test-Path $sevenZip)) { throw "7-Zip not found on the runner" }
+          try {
+            $ErrorActionPreference = "Stop"
+            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+            if (-not (Test-Path $sevenZip)) { throw "7-Zip not found on the runner" }
 
-          & $sevenZip a -t7z -mx=1 payload.7z ".\stage\*" | Out-Null
-          if (-not (Test-Path payload.7z)) { throw "payload.7z was not created" }
+            & $sevenZip a -t7z -mx=1 payload.7z ".\stage\*" | Out-Null
+            if (-not (Test-Path payload.7z)) { throw "payload.7z was not created" }
 
-          $sfxConfig = @(
-            ';!@Install@!UTF-8!',
-            'Title="DroidPocket for Windows"',
-            'BeginPrompt="Install and start Android 16 + Google Play?"',
-            'RunProgram="powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1"',
-            'GUIMode="2"',
-            ';!@InstallEnd@!'
-          ) -join "`r`n"
-          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig, (New-Object System.Text.UTF8Encoding($false)))
+            $sfxConfig = @(
+              ';!@Install@!UTF-8!',
+              'Title="DroidPocket for Windows"',
+              'BeginPrompt="Install and start Android 16 + Google Play?"',
+              'RunProgram="powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1"',
+              'GUIMode="2"',
+              ';!@InstallEnd@!'
+            ) -join "`r`n"
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig, (New-Object System.Text.UTF8Encoding($false)))
 
-          $sfxModule = "C:\Program Files\7-Zip\7z.sfx"
-          if (-not (Test-Path $sfxModule)) { throw "7z.sfx not found" }
+            $sfxModule = "C:\Program Files\7-Zip\7z.sfx"
+            if (-not (Test-Path $sfxModule)) { throw "7z.sfx not found" }
 
-          cmd /c copy /b "$sfxModule" + sfx.txt + payload.7z DroidPocket-Setup.exe | Out-Null
-          if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not created" }
+            cmd /c copy /b "$sfxModule" + sfx.txt + payload.7z DroidPocket-Setup.exe | Out-Null
+            if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not created" }
 
-          $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
-          Write-Host "DroidPocket-Setup.exe = $mb MB"
-          if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
+            $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
+            Write-Host "DroidPocket-Setup.exe = $mb MB"
+            if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
+          } catch {
+            Write-Host "::error title=release-windows-sfx::$($_.Exception.Message)"
+            Write-Host $_.ScriptStackTrace
+            throw
+          }
 
       - name: Publish GitHub Release
         shell: pwsh
