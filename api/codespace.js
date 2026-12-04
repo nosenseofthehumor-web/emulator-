@@ -469,7 +469,13 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
 }
 
 function buildCodespaceBridgeUrl(codespaceName) {
-  return codespaceName ? `https://${codespaceName}-7860.app.github.dev` : '';
+  if (!codespaceName) return '';
+  const base = `https://${codespaceName}-7860.app.github.dev`;
+  // The bridge refuses a token-less upgrade when BRIDGE_TOKEN is set, and the
+  // Codespaces backend has no encrypted-publish step like the Actions one, so
+  // the token has to be appended here or the browser has to paste it by hand.
+  const token = (process.env.BRIDGE_TOKEN || '').trim();
+  return token ? `${base}/?token=${encodeURIComponent(token)}` : base;
 }
 
 async function resolveCodespace(pat, configuredName, configuredRepo) {
