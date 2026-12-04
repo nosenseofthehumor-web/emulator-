@@ -304,8 +304,11 @@ for ($i = 0; $i -lt 180; $i++) {
 }
 if (-not $booted) { Fail "Android did not finish booting in 6 minutes." }
 
-Say "  Android is up. Applying 720x1600 + max media volume..."
-& $Adb -s emulator-5554 shell "wm size 720x1600; wm density 320" 2>&1 | Out-Null
+# Keep the panel at its native 1080x2400 / 420dpi. Forcing 720x1600 made the
+# streamed picture soft: scrcpy's max_size caps the LONGEST side, so a
+# 720x1600 screen encoded at max_size=720 was really a 324x720 video.
+Say "  Android is up. Native 1080x2400 panel + max media volume..."
+& $Adb -s emulator-5554 shell "wm size reset; wm density reset" 2>&1 | Out-Null
 & $Adb -s emulator-5554 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0" 2>&1 | Out-Null
 & $Adb -s emulator-5554 shell "cmd media_session volume --stream 3 --set 15" 2>&1 | Out-Null
 
