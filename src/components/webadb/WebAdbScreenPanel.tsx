@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
+import { withDeadline } from '../../utils/asyncDeadline';
 import {
   AndroidKeyCode,
   AndroidKeyEventAction,
@@ -315,6 +316,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
+      const startup = new AbortController();
       const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung, ladder);
       const attempts: Array<{
         preset: ScrcpyPreset;
@@ -366,8 +368,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         // size again is a no-op on Android, so this costs nothing.
         if (wantedPanel && !cancelled) {
           try {
-            await runAdbShell(adb, `wm size ${wantedPanel.size}`);
-            await runAdbShell(adb, `wm density ${wantedPanel.density}`);
+            await withDeadline(runAdbShell(adb, `wm size ${wantedPanel.size}`), 5000,
+              'Display-size command timed out.', startup.signal);
+            await withDeadline(runAdbShell(adb, `wm density ${wantedPanel.density}`), 5000,
+              'Display-density command timed out.', startup.signal);
             crispPanelRef.current = wantedPanel.size;
           } catch {
             // Best effort: the stream still starts at whatever the panel is.
@@ -377,9 +381,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         for (let i = 0; i < attempts.length; i++) {
           if (cancelled) return;
           const attempt = attempts[i];
-          setStreamNote(i === 0 ? '' : `Retrying stream (${attempt.label})…`);
+          setStreamNote(i === 0 ? 'Starting stream…'
+            : `Retrying stream (${attempt.label})… Previous attempt: ${lastError}`);
           try {
             const session = await startScrcpySession({
+              signal: startup.signal,
               adb,
               canvas,
               preset: attempt.preset,
@@ -423,6 +429,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
       return () => {
         cancelled = true;
+        startup.abort();
         setStreamStats(null);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
