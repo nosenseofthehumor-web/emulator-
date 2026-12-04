@@ -478,19 +478,27 @@ export default function App() {
     } catch {
       // Ignore
     }
-    const discover = async () => {
-      // Probe if ALLOWED_ORIGIN passwordless lifecycle is configured on Vercel
+    // 'connected' = a live tunnel was found and dialled; 'idle' = the API is
+    // configured but this session has no runner yet (so one must be started);
+    // 'failed' = the API could not be reached at all.
+    const discover = async (): Promise<'connected' | 'idle' | 'failed'> => {
       try {
         const res = await callCodespaceApi('status', savedWake, cloudBackendModeRef.current);
         if (res.data.ok && res.data.defaultBridgeUrl) {
           void handleConnectWs(res.data.defaultBridgeUrl);
-          return true;
+          return 'connected';
         }
+        if (res.data.ok && res.data.configured) return 'idle';
       } catch {
         // Ignore and fall through
       }
-      return false;
+      return 'failed';
     };
+
+    // A session with no runner of its own reports no URL, which is correct — but
+    // it also means nothing to dial. Starting is the job of handleConnectWs(''),
+    // which dispatches the runner and then polls it with visible progress.
+    const startOwnRunner = () => handleConnectWs('');
 
     if (savedUrl || savedWake) {
       // A saved URL can be stale: the runner may have died, the Funnel host may
@@ -503,14 +511,20 @@ export default function App() {
           return;
         }
         const discovered = await discover();
-        if (!discovered) {
-          // Discovery has nothing either: try the saved URL anyway rather than
-          // leaving the user with a dead page (it may be a transient blip).
-          void handleConnectWs(savedUrl);
+        if (discovered === 'connected') return;
+        if (discovered === 'idle') {
+          void startOwnRunner();
+          return;
         }
+        // Discovery has nothing either: try the saved URL anyway rather than
+        // leaving the user with a dead page (it may be a transient blip).
+        if (savedUrl) void handleConnectWs(savedUrl);
       })();
     } else {
-      void discover();
+      void (async () => {
+        const discovered = await discover();
+        if (discovered === 'idle') void startOwnRunner();
+      })();
     }
   }, [handleConnectWs, navSection, runtimeMode, unlocked]);
 
