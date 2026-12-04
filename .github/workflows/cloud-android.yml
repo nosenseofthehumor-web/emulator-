@@ -115,7 +115,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v4
+          key: droidpocket-fastsnap-a36-v5
 
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
@@ -133,7 +133,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v4
+          key: droidpocket-fastsnap-a36-v5
 
       - name: Boot Android 16 from Snapshot (~6s) + Parallel HTTPS Tunnel
         env:
