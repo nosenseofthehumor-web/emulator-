@@ -36,11 +36,15 @@ import {
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
   AUTO_LADDER,
+  AUTO_LADDER_CAPPED,
   AUTO_START_RUNG,
+  autoLadder,
+  type AutoRung,
   CRISP_PANELS,
   MIN_SMOOTH_FPS,
   bridgeHost,
   isCrispMode,
+  fetchHostStat,
   isScrcpyWebCodecsSupported,
   presetForMode,
   targetFpsForMode,
@@ -201,6 +205,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     lagMs: number;
   } | null>(null);
   // Rung on the Auto ladder. Changing it restarts the stream at the new preset.
+  // 1:1 rungs resize the Android panel, which is safe on the emulator and
+  // disruptive on a real phone, so the ladder is chosen once the device type is
+  // known. Start conservative until then.
+  const [ladder, setLadder] = useState<AutoRung[]>(AUTO_LADDER_CAPPED);
   const [autoRung, setAutoRung] = useState(() => {
     const saved = loadAutoQuality(bridgeHost(), AUTO_LADDER.length);
     return saved ? Math.min(saved.rung, saved.ceiling) : AUTO_START_RUNG;
@@ -272,6 +280,23 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     }
   }, [adb, isScrcpyMode]);
 
+  // 1:1 rungs need Android to render at the streamed size, which is safe on an
+  // emulator and disruptive on a real phone. Detect once per device.
+  useEffect(() => {
+    if (!adb) return;
+    let cancelled = false;
+    void runAdbShell(adb, 'getprop ro.kernel.qemu')
+      .then((value) => {
+        if (!cancelled) setLadder(autoLadder(value.trim() === '1'));
+      })
+      .catch(() => {
+        if (!cancelled) setLadder(AUTO_LADDER_CAPPED);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [adb]);
+
   useEffect(() => {
     if (!adb || streamMode === 'paused') return;
 
@@ -279,7 +304,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
-      const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung);
+      const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung, ladder);
       const attempts: Array<{
         preset: ScrcpyPreset;
         audio: boolean;
@@ -319,6 +344,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       };
 
       const run = async () => {
+        // A 1:1 rung only looks 1:1 if Android renders at the streamed size, so
+        // set the panel before the session starts. Two plain commands, because
+        // this transport cannot be trusted with shell metacharacters.
+        const wantedPanel = streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel : undefined;
+        if (wantedPanel && crispPanelRef.current !== wantedPanel.size && !cancelled) {
+          try {
+            await runAdbShell(adb, `wm size ${wantedPanel.size}`);
+            await runAdbShell(adb, `wm density ${wantedPanel.density}`);
+            crispPanelRef.current = wantedPanel.size;
+          } catch {
+            // Best effort: the stream still starts at whatever the panel is.
+          }
+        }
         let lastError = '';
         for (let i = 0; i < attempts.length; i++) {
           if (cancelled) return;
@@ -397,7 +435,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder]);
 
   // Quality governor. Auto walks the ladder up and down; the manual Sharp / HD
   // modes get the same watchdog but may only step down, and say so. Judging uses
@@ -415,8 +453,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       governorRef.current = null;
       return;
     }
-    const top = AUTO_LADDER.length - 1;
-    const saved = loadAutoQuality(bridgeHost(), AUTO_LADDER.length);
+    const top = ladder.length - 1;
+    const saved = loadAutoQuality(bridgeHost(), ladder.length);
     // Auto honours a remembered ceiling but never below the rung the stream is
     // actually running, or governor and picture would disagree about where we
     // are. A manual preset is treated as "one rung above the top": the first
@@ -428,7 +466,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         : top;
     const gov = new QualityGovernor(
       {
-        rungs: AUTO_LADDER.length,
+        rungs: ladder.length,
         targetFps: MIN_SMOOTH_FPS,
         ceiling,
         allowUp: streamMode === 'scrcpy-auto',
@@ -441,7 +479,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     return () => {
       governorRef.current = null;
     };
-  }, [governedMode, streamMode, governedRung, panelNonce]);
+  }, [governedMode, streamMode, governedRung, panelNonce, ladder]);
 
   useEffect(() => {
     const gov = governorRef.current;
@@ -461,7 +499,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       nowMs: performance.now(),
     });
     if (decision.action === 'hold') return;
-    const label = AUTO_LADDER[gov.rung].label;
+    const label = ladder[gov.rung].label;
     if (streamMode !== 'scrcpy-auto') {
       // Manual Sharp / HD could not hold up: hand over to Auto below it instead
       // of leaving the user on a slideshow.
@@ -480,7 +518,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     }
     saveAutoQuality(bridgeHost(), { rung: gov.rung, ceiling: gov.ceiling });
     setAutoRung(gov.rung);
-  }, [streamStats, isScrcpyMode, streamMode]);
+  }, [streamStats, isScrcpyMode, streamMode, ladder]);
 
   /**
    * Frames per second the Android compositor actually presents.
@@ -674,6 +712,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const produced = await measureCompositorFps();
     lines.push(`produced: ${produced}`);
     lines.push(`cpu: ${await measureGuestCpu()}`);
+    const hostStat = await fetchHostStat();
+    lines.push(
+      hostStat
+        ? `host: busy ${hostStat.busyPct}% of ${hostStat.cpus} vCPU · ${
+            hostStat.procs.map((p) => `${p.name} ${p.vcpu} vCPU`).join(' · ') ||
+            'no emulator sample'
+          } · load ${hostStat.load.join(' ')}`
+        : 'host: unavailable (bridge did not answer /hoststat — it predates the endpoint; restart the runner)'
+    );
     if (streamMode === 'scrcpy-crisp-l') {
       lines.push(
         'note: Crisp L (540x1200) is the measured cliff — 0.29 MP holds 27 fps and 0.65 MP falls to 7-8. Auto tops out at 432x960 for that reason.'
@@ -691,7 +738,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         20000
       )
     );
-    lines.push(await probe('coders', 'dumpsys media.codec | grep -m 6 -i "c2.android.*avc"'));
+    // `dumpsys media.codec` does not exist on Android 16; the codec process does.
+    lines.push(await probe('codec-process', 'pidof media.swcodec'));
     const host = bridgeHost();
     lines.push(
       `bridge: ${host || '(unknown)'} · ${/^(127\.0\.0\.1|localhost)/.test(host) ? 'LOCAL PC (has a GPU)' : 'REMOTE runner (software GPU)'}`
@@ -700,7 +748,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       `browser: ${navigator.userAgent.slice(0, 120)}`
     );
     lines.push(
-      `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${AUTO_LADDER[autoRung].label})` : ''} · ${
+      `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
         streamStats
           ? `${streamStats.fps} fps / ${streamStats.rx} pkt / ${streamStats.kbps} kbps / ${streamStats.w}x${streamStats.h} / lag ${Math.round(streamStats.lagMs)} ms / skipped ${streamStats.skipped}`
           : 'no session'
@@ -708,7 +756,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung, measureCompositorFps, measureGuestCpu]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -1189,7 +1237,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {isScrcpyMode && streamStats && streamStats.fps > 0 && (
               <span
-                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${AUTO_LADDER[autoRung].label}` : ''}`}
+                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
                   streamStats.fps >= targetFpsForMode(streamMode) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
@@ -1271,6 +1319,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 // sharp instead of resampled.
                 const applyPanel = async () => {
                   if (!adb) return;
+                  // Auto owns the panel: it sets it per rung as the governor moves.
+                  if (next === 'scrcpy-auto') return;
                   try {
                     if (isCrispMode(next)) {
                       const panel = CRISP_PANELS[next];

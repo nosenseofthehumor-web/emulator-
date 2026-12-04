@@ -220,6 +220,57 @@ export function bridgeHost(): string {
   }
 }
 
+export interface HostStat {
+  cpus: number;
+  busyPct: number;
+  load: number[];
+  procs: Array<{ name: string; vcpu: number }>;
+}
+
+/**
+ * Ask the bridge for the runner's own CPU usage.
+ *
+ * The guest cannot see this: with `-gpu swiftshader_indirect` every pixel is
+ * rasterised in the emulator process on the host, so "the guest is 38% idle"
+ * says nothing about whether the runner is saturated. Returns null when the
+ * bridge is older than the endpoint, or is not reachable.
+ */
+export async function fetchHostStat(timeoutMs = 5000): Promise<HostStat | null> {
+  if (typeof localStorage === 'undefined') return null;
+  let raw = '';
+  try {
+    raw = localStorage.getItem('droidpocket_ws_url') || '';
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw.replace(/^ws/, 'http'));
+  } catch {
+    return null;
+  }
+  const token = url.searchParams.get('token') || '';
+  url.pathname = '/hoststat';
+  url.search = '';
+  url.hash = '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url.toString(), {
+      headers: token ? { 'X-Bridge-Token': token } : {},
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data && data.ok ? (data as HostStat) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type StreamPresetMode =
   | 'scrcpy-auto'
   | 'scrcpy-turbo'
@@ -277,15 +328,42 @@ export function isCrispMode(mode: string): mode is CrispMode {
 export interface AutoRung {
   preset: ScrcpyPreset;
   label: string;
+  /** Android panel this rung wants, when the rung is a 1:1 one. */
+  panel?: { size: string; density: string };
 }
 
+/**
+ * Measured on the cloud runner (4 vCPU, SwiftShader):
+ *   0.236 MP -> 40 ms/frame, 0.29 MP -> 37 ms, 0.65 MP -> 50 ms.
+ * That is ~24 ms per megapixel marginal and **~34 ms fixed per frame**, so the
+ * pipeline tops out near 29 fps whatever resolution you pick and extra pixels
+ * are almost free. The ladder therefore walks up in *sharpness*, not in frame
+ * rate, and every rung above the bottom is 1:1 with its panel so nothing is
+ * resampled.
+ */
 export const AUTO_LADDER: AutoRung[] = [
+  { preset: 'eco', label: 'Eco · 640' },
+  { preset: 'crisp', label: 'Crisp · 360x800 (1:1)', panel: CRISP_PANELS['scrcpy-crisp'] },
+  { preset: 'crisp', label: 'Crisp M · 432x960 (1:1)', panel: CRISP_PANELS['scrcpy-crisp-m'] },
+];
+
+/**
+ * Same three rungs for a real phone, where resizing the panel would be far more
+ * disruptive than a resolution change: cap the encode size and leave the display
+ * alone.
+ */
+export const AUTO_LADDER_CAPPED: AutoRung[] = [
   { preset: 'eco', label: 'Eco · 640' },
   { preset: 'turbo', label: 'Turbo · 720 @60' },
   { preset: 'balanced', label: 'Balanced · 960' },
 ];
 
-/** Start at the preset that is the default today: no regression at t=0. */
+/** Pick the ladder once per session: 1:1 rungs only where resizing is safe. */
+export function autoLadder(emulator: boolean): AutoRung[] {
+  return emulator ? AUTO_LADDER : AUTO_LADDER_CAPPED;
+}
+
+/** Start at 1:1 360x800: the sharpest rung measured at the frame-rate ceiling. */
 export const AUTO_START_RUNG = 1;
 
 /** Below this, a stream reads as a slideshow. Also the governor's floor. */
@@ -297,10 +375,14 @@ export function targetFpsForMode(mode: string): number {
 }
 
 /** Saved user choice, else the proven-smooth preset. */
-export function presetForMode(mode: string, autoRung: number): ScrcpyPreset {
+export function presetForMode(
+  mode: string,
+  autoRung: number,
+  ladder: AutoRung[] = AUTO_LADDER
+): ScrcpyPreset {
   if (mode === 'scrcpy-auto') {
-    const rung = Math.max(0, Math.min(AUTO_LADDER.length - 1, Math.round(autoRung)));
-    return AUTO_LADDER[rung].preset;
+    const rung = Math.max(0, Math.min(ladder.length - 1, Math.round(autoRung)));
+    return ladder[rung].preset;
   }
   if (isCrispMode(mode)) return 'crisp';
   if (mode === 'scrcpy-hd') return 'hd';
