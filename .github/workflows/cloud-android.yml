@@ -115,7 +115,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v6
+          key: droidpocket-fastsnap-a36-v7-8gb
 
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
@@ -133,7 +133,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v6
+          key: droidpocket-fastsnap-a36-v7-8gb
 
       # Private disks are NEVER added to the shared clean boot cache above.
       - name: Install private device backup dependencies

@@ -257,7 +257,7 @@ hw.lcd.density=${EMU_DPI}
 hw.ramSize=${EMU_RAM}
 hw.cpu.ncore=${EMU_CORES}
 hw.keyboard=yes
-disk.dataPartition.size=4096M
+disk.dataPartition.size=8192M
 showDeviceFrame=no
 EOF
   fi
