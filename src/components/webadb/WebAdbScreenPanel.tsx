@@ -767,9 +767,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
     const lines: string[] = [];
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
-    // Device identity the Play Store filters on. If an app says "not compatible",
-    // these are the properties it is judging: model, fingerprint, ABI list, and
-    // whether the device presents as an emulator.
+    // Device identity for compatibility troubleshooting. These properties alone
+    // cannot identify why Play Store excludes a particular app; graphics support,
+    // native translation, certification, and publisher rules can also matter.
     lines.push(
       await probe(
         'device',

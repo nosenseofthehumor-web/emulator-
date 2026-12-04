@@ -135,6 +135,25 @@ jobs:
           path: ~/.droidpocket-android
           key: droidpocket-fastsnap-a36-v6
 
+      # Private disks are NEVER added to the shared clean boot cache above.
+      - name: Install private device backup dependencies
+        if: vars.DEVICE_PERSISTENCE_ENABLED == 'true'
+        run: python3 -m pip install -r cloud-android/persistence-requirements.txt
+
+      - name: Restore encrypted device associated with startup code
+        if: vars.DEVICE_PERSISTENCE_ENABLED == 'true'
+        timeout-minutes: 20
+        env:
+          DEVICE_PERSISTENCE_ENABLED: ${{ vars.DEVICE_PERSISTENCE_ENABLED }}
+          DEVICE_BACKUP_BUCKET: ${{ secrets.DEVICE_BACKUP_BUCKET }}
+          DEVICE_BACKUP_ENDPOINT: ${{ secrets.DEVICE_BACKUP_ENDPOINT }}
+          DEVICE_BACKUP_KEY: ${{ secrets.DEVICE_BACKUP_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DEVICE_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DEVICE_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.DEVICE_BACKUP_REGION || 'us-east-1' }}
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: python3 cloud-android/persistence.py restore
+
       - name: Boot Android 16 from Snapshot (~6s) + Parallel HTTPS Tunnel
         env:
           DROIDPOCKET_PUB_KEY: ${{ inputs.pub_key }}
@@ -158,6 +177,8 @@ jobs:
           BRIDGE_TOKEN="$BRIDGE_TOKEN" \
           bash cloud-android/start.sh
 
+          touch /tmp/droidpocket-device-ready
+
           node cloud-android/encrypt-tunnel.mjs /tmp/droidpocket-artifact/tunnel.json
 
       - name: Publish encrypted tunnel endpoint for Vercel auto-connect
@@ -173,5 +194,21 @@ jobs:
           AUTO_STOP_ENABLED: "1"
           AUTO_STOP_IDLE_SEC: ${{ inputs.idle_stop_sec || (github.event.repository.private && '900' || '2700') }}
           BOOT_IDLE_STOP_SEC: "1200"
+          # Leave time to shut down and save before the job limit.
+          MAX_SESSION_SEC: "16200"
         run: |
           node cloud-android/bridge.mjs
+
+      - name: Save encrypted private Android device after shutdown
+        if: always() && vars.DEVICE_PERSISTENCE_ENABLED == 'true'
+        timeout-minutes: 20
+        env:
+          DEVICE_PERSISTENCE_ENABLED: ${{ vars.DEVICE_PERSISTENCE_ENABLED }}
+          DEVICE_BACKUP_BUCKET: ${{ secrets.DEVICE_BACKUP_BUCKET }}
+          DEVICE_BACKUP_ENDPOINT: ${{ secrets.DEVICE_BACKUP_ENDPOINT }}
+          DEVICE_BACKUP_KEY: ${{ secrets.DEVICE_BACKUP_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.DEVICE_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DEVICE_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.DEVICE_BACKUP_REGION || 'us-east-1' }}
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: python3 cloud-android/persistence.py save

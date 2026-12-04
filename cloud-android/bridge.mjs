@@ -659,3 +659,10 @@ server.listen(PORT, BIND_HOST, () => {
     console.warn('WARNING: BRIDGE_TOKEN is not set - anyone with the URL can control the device.');
   }
 });
+
+// Finish normally before Actions' hard job deadline so the next workflow step
+// can persist the stopped VM. A crash/force-cancel can still lose this session.
+const maxSessionSec = Number(process.env.MAX_SESSION_SEC || 0);
+if (IS_GH_ACTIONS && Number.isFinite(maxSessionSec) && maxSessionSec > 0) {
+  setTimeout(() => void stopCodespaceHost('session time limit; saving device'), maxSessionSec * 1000).unref();
+}
