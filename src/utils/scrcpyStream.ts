@@ -75,33 +75,103 @@ const PRESETS: Record<
   ScrcpyPreset,
   { maxSize: number; videoBitRate: number; maxFps: number; codecOpts?: string }
 > = {
+  // NOTE: scrcpy's max_size caps the LONGEST side, not the width. A 720x1600
+  // device streamed at max_size=720 is really 324x720 — which is why the old
+  // "turbo" preset looked blurry. Sizes below are longest-side values.
   // Ultra-fast preset tuned for cloud VMs (software H.264 encoder + zero B-frame latency)
   turbo: {
-    // 720p, constant bitrate, keyframe every second: on a GPU-less cloud VM the
-    // encoder is software, so CBR + no B-frames keeps frame pacing steady instead
-    // of letting bitrate spikes stall the queue (which reads as "laggy").
-    maxSize: 720,
-    videoBitRate: 2_600_000,
+    // 1280-longest-side, constant bitrate, keyframe every second: on a GPU-less
+    // cloud VM the encoder is software, so CBR + no B-frames keeps frame pacing
+    // steady instead of letting bitrate spikes stall the queue ("laggy").
+    maxSize: 1280,
+    videoBitRate: 5_000_000,
     maxFps: 60,
     codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
   },
   fast: {
-    maxSize: 1024,
-    videoBitRate: 4_000_000,
+    // 1920 longest side: native 720x1600 on the cloud device, near-native locally.
+    maxSize: 1920,
+    videoBitRate: 10_000_000,
     maxFps: 60,
-    codecOpts: 'i-frame-interval=2',
+    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
   },
   hd: {
+    // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
     maxSize: 0,
-    videoBitRate: 8_000_000,
+    videoBitRate: 20_000_000,
     maxFps: 60,
   },
   safe: {
-    maxSize: 720,
-    videoBitRate: 1_800_000,
+    maxSize: 960,
+    videoBitRate: 2_000_000,
     maxFps: 30,
   },
 };
+
+/**
+ * The WebGL frame renderer from @yume-chan sets NEAREST for both minification
+ * and magnification. Downscaling a 1080-wide stream into a ~400 CSS px panel
+ * with NEAREST drops pixels and makes text shimmer, so switch the texture to
+ * LINEAR once the renderer has bound it. Safe no-op if it cannot be found.
+ */
+function preferLinearFiltering(canvas: HTMLCanvasElement): void {
+  try {
+    const gl = (canvas.getContext('webgl2') ||
+      canvas.getContext('webgl')) as WebGLRenderingContext | null;
+    if (!gl) return;
+    const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    if (!texture) return;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  } catch {
+    // Renderer already drew with its own filters; quality stays usable.
+  }
+}
+
+/**
+ * Local emulators (the Windows installer, run-local.sh) sit next to a real GPU,
+ * so they can stream native resolution. Remote cloud runners encode on the
+ * vCPU and stay on the turbo preset unless the user asks for more.
+ */
+export function isLocalBridge(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem('droidpocket_ws_url') || '';
+    return /^wss?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(raw);
+  } catch {
+    return false;
+  }
+}
+
+export const STREAM_QUALITY_KEY = 'droidpocket_stream_quality';
+
+export type StreamPresetMode = 'scrcpy-turbo' | 'scrcpy-fast' | 'scrcpy-hd';
+
+const PRESET_MODES: StreamPresetMode[] = ['scrcpy-turbo', 'scrcpy-fast', 'scrcpy-hd'];
+
+/** Saved user choice, else Smooth on a local bridge and turbo on a remote runner. */
+export function preferredStreamMode(): StreamPresetMode {
+  try {
+    const saved = localStorage.getItem(STREAM_QUALITY_KEY);
+    if (saved && (PRESET_MODES as string[]).includes(saved)) return saved as StreamPresetMode;
+  } catch {
+    // Ignore storage errors
+  }
+  // Local: 864x1920 @ 10 Mbps CBR is sharp for text and still comfortable for
+  // the guest's software H.264 encoder. "HD (native)" is one click away.
+  return isLocalBridge() ? 'scrcpy-fast' : 'scrcpy-turbo';
+}
+
+export function rememberStreamMode(mode: string): void {
+  try {
+    if ((PRESET_MODES as string[]).includes(mode)) {
+      localStorage.setItem(STREAM_QUALITY_KEY, mode);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -192,6 +262,7 @@ export async function startScrcpySession({
       'Timed out waiting for Android to start streaming video.'
     );
     const renderer = createFastRenderer(canvas);
+    preferLinearFiltering(canvas);
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer,

@@ -33,6 +33,8 @@ import {
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
   isScrcpyWebCodecsSupported,
+  preferredStreamMode,
+  rememberStreamMode,
   type ScrcpyPreset,
   type ScrcpySession,
   startScrcpySession,
@@ -153,10 +155,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [codespaceState, wsUrl]);
 
   const [streamMode, setStreamMode] = useState<StreamMode>(() =>
-    isScrcpyWebCodecsSupported() ? 'scrcpy-turbo' : 'fb-5'
+    isScrcpyWebCodecsSupported() ? preferredStreamMode() : 'fb-5'
   );
   const [lastActiveMode, setLastActiveMode] = useState<Exclude<StreamMode, 'paused'>>(() =>
-    isScrcpyWebCodecsSupported() ? 'scrcpy-turbo' : 'fb-5'
+    isScrcpyWebCodecsSupported() ? preferredStreamMode() : 'fb-5'
   );
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
@@ -807,6 +809,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 const next = e.target.value as StreamMode;
                 setStreamNote('');
                 setStreamMode(next);
+                rememberStreamMode(next);
                 if (next !== 'paused') setLastActiveMode(next);
               }}
               className={`px-2 py-1 rounded-lg text-xs font-mono border outline-none ${
@@ -817,9 +820,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               {isScrcpyWebCodecsSupported() && (
                 <>
-                  <option value="scrcpy-turbo">60 FPS · Turbo</option>
-                  <option value="scrcpy-fast">60 FPS · Smooth</option>
-                  <option value="scrcpy-hd">60 FPS · HD</option>
+                  <option value="scrcpy-turbo">60 FPS · Turbo (1.2k)</option>
+                  <option value="scrcpy-fast">60 FPS · Smooth (1.9k)</option>
+                  <option value="scrcpy-hd">60 FPS · HD (native)</option>
                 </>
               )}
               <option value="fb-12">Capture · 12 FPS</option>
@@ -1296,8 +1299,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                         type="button"
                         onClick={() => {
                           setStreamNote('');
-                          setStreamMode('scrcpy-turbo');
-                          setLastActiveMode('scrcpy-turbo');
+                          const preferred = preferredStreamMode();
+                          setStreamMode(preferred);
+                          setLastActiveMode(preferred);
                         }}
                         className="shrink-0 px-2 py-1 rounded-md bg-emerald-600 text-white font-medium hover:bg-emerald-700"
                       >
