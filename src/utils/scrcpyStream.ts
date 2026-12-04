@@ -95,24 +95,20 @@ const PRESETS: Record<
   // NOTE: scrcpy's max_size caps the LONGEST side, not the width. A 720x1600
   // device streamed at max_size=720 is really 324x720 — which is why the old
   // "turbo" preset looked blurry. Sizes below are longest-side values.
-  // Ultra-fast preset tuned for cloud VMs (software H.264 encoder + zero B-frame latency)
+  // The numbers that were measured smooth on a laptop: 720 longest side, which
+  // is a 324x720 video from a 720x1600 panel. Costs ~12 MP/s of encoder
+  // throughput. Anything above this on a software H.264 encoder collapses to
+  // ~12 fps, so this is the safe default and the two above it are opt-in.
   turbo: {
-    // 1280-longest-side, constant bitrate, keyframe every second: on a GPU-less
-    // cloud VM the encoder is software, so CBR + no B-frames keeps frame pacing
-    // steady instead of letting bitrate spikes stall the queue ("laggy").
-    maxSize: 1280,
-    videoBitRate: 5_000_000,
+    maxSize: 720,
+    videoBitRate: 2_600_000,
     maxFps: 60,
     codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
   },
   fast: {
-    // 1600 longest side = 720x1600 from a 1080x2400 panel. Android's H.264
-    // encoder is software even on a GPU-accelerated emulator, so every extra
-    // pixel costs frame pacing: 720x1600 is ~34% cheaper than 1920 and looks
-    // identical at panel width. VBR + a keyframe every 2s keeps the encoder
-    // light on a link that has bandwidth to spare.
-    maxSize: 1600,
-    videoBitRate: 8_000_000,
+    // ~2x the pixels of turbo. A laptop usually holds this; watch the fps chip.
+    maxSize: 1280,
+    videoBitRate: 5_000_000,
     maxFps: 60,
     codecOpts: 'i-frame-interval=2,max-bframes=0',
   },
@@ -120,7 +116,7 @@ const PRESETS: Record<
     // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
     // Heaviest option; the fps readout tells you if the encoder is keeping up.
     maxSize: 0,
-    videoBitRate: 16_000_000,
+    videoBitRate: 12_000_000,
     maxFps: 60,
     codecOpts: 'i-frame-interval=2,max-bframes=0',
   },
@@ -173,7 +169,7 @@ export type StreamPresetMode = 'scrcpy-turbo' | 'scrcpy-fast' | 'scrcpy-hd';
 
 const PRESET_MODES: StreamPresetMode[] = ['scrcpy-turbo', 'scrcpy-fast', 'scrcpy-hd'];
 
-/** Saved user choice, else Smooth on a local bridge and turbo on a remote runner. */
+/** Saved user choice, else the proven-smooth preset. */
 export function preferredStreamMode(): StreamPresetMode {
   try {
     const saved = localStorage.getItem(STREAM_QUALITY_KEY);
@@ -181,9 +177,10 @@ export function preferredStreamMode(): StreamPresetMode {
   } catch {
     // Ignore storage errors
   }
-  // Local: 864x1920 @ 10 Mbps CBR is sharp for text and still comfortable for
-  // the guest's software H.264 encoder. "HD (native)" is one click away.
-  return isLocalBridge() ? 'scrcpy-fast' : 'scrcpy-turbo';
+  // Turbo everywhere. It is the only preset measured to hold 60 fps on a
+  // software encoder; the sharper ones are one click away and the fps chip
+  // shows immediately whether the machine can afford them.
+  return 'scrcpy-turbo';
 }
 
 export function rememberStreamMode(mode: string): void {
