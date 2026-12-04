@@ -65,6 +65,8 @@ export interface StartScrcpyOptions {
   lowLatencyCodecOpts?: boolean;
   onResize: (width: number, height: number) => void;
   onError: (err: Error) => void;
+  /** Called about once a second with the decoded frame rate. */
+  onStats?: (stats: { fps: number; width: number; height: number }) => void;
 }
 
 export function isScrcpyWebCodecsSupported(): boolean {
@@ -89,17 +91,23 @@ const PRESETS: Record<
     codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
   },
   fast: {
-    // 1920 longest side: native 720x1600 on the cloud device, near-native locally.
-    maxSize: 1920,
-    videoBitRate: 10_000_000,
+    // 1600 longest side = 720x1600 from a 1080x2400 panel. Android's H.264
+    // encoder is software even on a GPU-accelerated emulator, so every extra
+    // pixel costs frame pacing: 720x1600 is ~34% cheaper than 1920 and looks
+    // identical at panel width. VBR + a keyframe every 2s keeps the encoder
+    // light on a link that has bandwidth to spare.
+    maxSize: 1600,
+    videoBitRate: 8_000_000,
     maxFps: 60,
-    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
+    codecOpts: 'i-frame-interval=2,max-bframes=0',
   },
   hd: {
     // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
+    // Heaviest option; the fps readout tells you if the encoder is keeping up.
     maxSize: 0,
-    videoBitRate: 20_000_000,
+    videoBitRate: 16_000_000,
     maxFps: 60,
+    codecOpts: 'i-frame-interval=2,max-bframes=0',
   },
   safe: {
     maxSize: 960,
@@ -208,6 +216,7 @@ export async function startScrcpySession({
   lowLatencyCodecOpts = true,
   onResize,
   onError,
+  onStats,
 }: StartScrcpyOptions): Promise<ScrcpySession> {
   if (!WebCodecsVideoDecoder.isSupported) {
     throw new Error('Browser WebCodecs VideoDecoder is not supported.');
@@ -239,6 +248,7 @@ export async function startScrcpySession({
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
   let decoder: WebCodecsVideoDecoder | undefined;
   let removeResizeListener: (() => void) | undefined;
+  let statsTimer: ReturnType<typeof setInterval> | undefined;
   let serverLog = '';
 
   try {
@@ -274,6 +284,24 @@ export async function startScrcpySession({
         onResize(width, height);
       }
     });
+
+    // Real decoded frame rate. Android's encoder drops frames (rather than
+    // slowing down) when it cannot keep up, so this is the honest measurement
+    // of whether the chosen quality is actually sustainable.
+    if (onStats) {
+      let lastFrames = decoder.framesRendered;
+      let lastAt = performance.now();
+      statsTimer = setInterval(() => {
+        const now = performance.now();
+        const elapsed = (now - lastAt) / 1000;
+        if (elapsed < 0.2) return;
+        const frames = decoder?.framesRendered ?? lastFrames;
+        const fps = Math.max(0, Math.round((frames - lastFrames) / elapsed));
+        lastFrames = frames;
+        lastAt = now;
+        onStats({ fps, width: decoder?.width ?? 0, height: decoder?.height ?? 0 });
+      }, 1000);
+    }
 
     let disposed = false;
     let audioPlayer: ScrcpyAudioPlayer | null = null;
@@ -312,6 +340,7 @@ export async function startScrcpySession({
       dispose: async () => {
         if (disposed) return;
         disposed = true;
+        if (statsTimer) clearInterval(statsTimer);
         audioPlayer?.dispose();
         liveRemoveResize();
         try {
@@ -327,6 +356,7 @@ export async function startScrcpySession({
       },
     };
   } catch (err) {
+    if (statsTimer) clearInterval(statsTimer);
     await new Promise((r) => setTimeout(r, 200));
     try {
       removeResizeListener?.();

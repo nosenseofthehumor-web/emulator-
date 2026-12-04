@@ -163,6 +163,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
+  const [streamStats, setStreamStats] = useState<{ fps: number; w: number; h: number } | null>(
+    null
+  );
+  const lowFpsReadingsRef = useRef(0);
+  const autoDowngradedRef = useRef(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -277,6 +282,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 if (!cancelled) setFrameSize({ w, h });
               },
               onError: (err) => fallBackToCapture(shortError(err)),
+              onStats: (stats) => {
+                if (!cancelled) {
+                  setStreamStats({ fps: stats.fps, w: stats.width, h: stats.height });
+                }
+              },
             });
             if (cancelled) {
               void session.dispose();
@@ -296,6 +306,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
       return () => {
         cancelled = true;
+        setStreamStats(null);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
         if (active) void active.dispose();
@@ -324,7 +335,29 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
+
   }, [adb, audioEnabled, streamMode, captureFrame]);
+
+  // If the phone's encoder cannot sustain the chosen quality it silently drops
+  // frames, which reads as stutter. Step down once to Turbo and say so.
+  useEffect(() => {
+    if (!isScrcpyMode || !streamStats) return;
+    if (streamMode === 'scrcpy-turbo' || autoDowngradedRef.current) return;
+    if (streamStats.fps > 0 && streamStats.fps < 42) {
+      lowFpsReadingsRef.current += 1;
+      if (lowFpsReadingsRef.current >= 3) {
+        lowFpsReadingsRef.current = 0;
+        autoDowngradedRef.current = true;
+        setStreamMode('scrcpy-turbo');
+        setLastActiveMode('scrcpy-turbo');
+        setStreamNote(
+          `Encoder could not sustain that quality (${streamStats.fps} fps) — switched to Turbo to stop the stutter. Pick a mode above to override.`
+        );
+      }
+    } else {
+      lowFpsReadingsRef.current = 0;
+    }
+  }, [isScrcpyMode, streamMode, streamStats]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -802,6 +835,20 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
         {adb && (
           <div className="flex items-center gap-1.5 shrink-0">
+            {isScrcpyMode && streamStats && streamStats.fps > 0 && (
+              <span
+                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''}`}
+                className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
+                  streamStats.fps >= 50
+                    ? 'border-emerald-600/60 text-emerald-500'
+                    : streamStats.fps >= 35
+                      ? 'border-amber-600/60 text-amber-500'
+                      : 'border-red-600/60 text-red-500'
+                }`}
+              >
+                {streamStats.fps} fps
+              </span>
+            )}
             <select
               aria-label="Stream quality"
               value={streamMode}
