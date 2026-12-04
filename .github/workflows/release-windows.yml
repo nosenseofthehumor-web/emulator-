@@ -175,8 +175,13 @@ jobs:
             $nsisOut = & $makensis /V3 installer.nsi 2>&1 | Out-String
             Write-Host $nsisOut
             if ($LASTEXITCODE -ne 0) {
-              $tail = ($nsisOut -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 5) -join " | "
-              throw "makensis exited $LASTEXITCODE : $tail"
+              # NSIS prints the real error before its closing credits banner.
+              $errLines = $nsisOut -split "`n" | Where-Object { $_ -match '(?i)\berror\b|invalid|unknown|missing|cannot find' } | Select-Object -First 8
+              $errText = ($errLines -join ' | ').Trim()
+              if (-not $errText) {
+                $errText = (($nsisOut -split "`n") | Where-Object { $_.Trim() } | Select-Object -First 15) -join ' | '
+              }
+              throw "makensis exited $LASTEXITCODE : $errText"
             }
             if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not produced" }
 
