@@ -57,7 +57,7 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'turbo' | 'fast' | 'hd' | 'safe';
+export type ScrcpyPreset = 'turbo' | 'crisp' | 'fast' | 'hd' | 'safe';
 
 export interface StartScrcpyOptions {
   adb: Adb;
@@ -97,28 +97,36 @@ const PRESETS: Record<
   // "turbo" preset looked blurry. Sizes below are longest-side values.
   // The numbers that were measured smooth on a laptop: 720 longest side, which
   // is a 324x720 video from a 720x1600 panel. Costs ~12 MP/s of encoder
-  // throughput. Anything above this on a software H.264 encoder collapses to
-  // ~12 fps, so this is the safe default and the two above it are opt-in.
+  // throughput. Above this a software H.264 encoder collapses, so every sharper
+  // mode asks for 30 fps instead of 60 and tells the codec it is realtime.
   turbo: {
     maxSize: 720,
     videoBitRate: 2_600_000,
     maxFps: 60,
-    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2',
+    codecOpts: 'i-frame-interval=1,max-bframes=0,bitrate-mode=2,priority=0',
+  },
+  // 1:1 with a 360x800 Android panel. Same encode cost as turbo (~0.3 MP per
+  // frame) but nothing is downscaled, so text is genuinely sharp instead of
+  // resampled mush. This is the preset the panel switcher pairs with.
+  crisp: {
+    maxSize: 0,
+    videoBitRate: 3_000_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,bitrate-mode=2,priority=0',
   },
   fast: {
-    // ~2x the pixels of turbo. A laptop usually holds this; watch the fps chip.
     maxSize: 1280,
     videoBitRate: 5_000_000,
-    maxFps: 60,
-    codecOpts: 'i-frame-interval=2,max-bframes=0',
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
   },
   hd: {
     // 0 = no limit: encode the panel's real resolution (1080x2400 on a local PC).
-    // Heaviest option; the fps readout tells you if the encoder is keeping up.
+    // Heaviest option; the fps chip tells you whether the machine can afford it.
     maxSize: 0,
-    videoBitRate: 12_000_000,
-    maxFps: 60,
-    codecOpts: 'i-frame-interval=2,max-bframes=0',
+    videoBitRate: 10_000_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
   },
   safe: {
     maxSize: 960,
@@ -165,9 +173,21 @@ export function isLocalBridge(): boolean {
 
 export const STREAM_QUALITY_KEY = 'droidpocket_stream_quality';
 
-export type StreamPresetMode = 'scrcpy-turbo' | 'scrcpy-fast' | 'scrcpy-hd';
+export type StreamPresetMode =
+  | 'scrcpy-turbo'
+  | 'scrcpy-crisp'
+  | 'scrcpy-fast'
+  | 'scrcpy-hd';
 
-const PRESET_MODES: StreamPresetMode[] = ['scrcpy-turbo', 'scrcpy-fast', 'scrcpy-hd'];
+const PRESET_MODES: StreamPresetMode[] = [
+  'scrcpy-turbo',
+  'scrcpy-crisp',
+  'scrcpy-fast',
+  'scrcpy-hd',
+];
+
+/** Android panel that makes `crisp` a 1:1 stream instead of a downscale. */
+export const CRISP_PANEL = { size: '360x800', density: '160' } as const;
 
 /** Saved user choice, else the proven-smooth preset. */
 export function preferredStreamMode(): StreamPresetMode {

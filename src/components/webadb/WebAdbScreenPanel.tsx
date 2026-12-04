@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
+  CRISP_PANEL,
   isScrcpyWebCodecsSupported,
   preferredStreamMode,
   rememberStreamMode,
@@ -39,6 +40,7 @@ import {
   type ScrcpySession,
   startScrcpySession,
 } from '../../utils/scrcpyStream';
+import { runAdbShell } from '../../utils/webAdb';
 import { AppLauncher } from './AppLauncher';
 import {
   type ConnectedDeviceInfo,
@@ -52,7 +54,14 @@ import {
   sendDeviceText,
 } from '../../utils/webAdb';
 
-type StreamMode = 'scrcpy-turbo' | 'scrcpy-fast' | 'scrcpy-hd' | 'fb-5' | 'fb-12' | 'paused';
+type StreamMode =
+  | 'scrcpy-turbo'
+  | 'scrcpy-crisp'
+  | 'scrcpy-fast'
+  | 'scrcpy-hd'
+  | 'fb-5'
+  | 'fb-12'
+  | 'paused';
 
 interface WebAdbScreenPanelProps {
   adb: Adb | null;
@@ -172,6 +181,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   } | null>(null);
   const lowFpsReadingsRef = useRef(0);
   const autoDowngradedRef = useRef(false);
+  // Bumped after the Android panel is resized so the stream reconnects at the
+  // new resolution instead of waiting for the next manual change.
+  const [panelNonce, setPanelNonce] = useState(0);
+  const crispPanelRef = useRef(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -185,7 +198,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
   const webUsbOk = isWebUsbSupported();
   const isScrcpyMode =
-    streamMode === 'scrcpy-turbo' || streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd';
+    streamMode === 'scrcpy-turbo' ||
+    streamMode === 'scrcpy-crisp' ||
+    streamMode === 'scrcpy-fast' ||
+    streamMode === 'scrcpy-hd';
 
   const enqueueControl = useCallback((fn: () => Promise<void>) => {
     controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
@@ -219,6 +235,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
     if (
       streamMode === 'scrcpy-turbo' ||
+      streamMode === 'scrcpy-crisp' ||
       streamMode === 'scrcpy-fast' ||
       streamMode === 'scrcpy-hd'
     ) {
@@ -230,7 +247,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           ? 'hd'
           : streamMode === 'scrcpy-fast'
             ? 'fast'
-            : 'turbo';
+            : streamMode === 'scrcpy-crisp'
+              ? 'crisp'
+              : 'turbo';
       const attempts: Array<{
         preset: ScrcpyPreset;
         audio: boolean;
@@ -346,7 +365,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce]);
 
   // If the phone's encoder cannot sustain the chosen quality it silently drops
   // frames, which reads as stutter. Step down once to Turbo and say so.
@@ -868,9 +887,33 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               onChange={(e) => {
                 const next = e.target.value as StreamMode;
                 setStreamNote('');
-                setStreamMode(next);
                 rememberStreamMode(next);
-                if (next !== 'paused') setLastActiveMode(next);
+                // "Crisp" only looks crisp if Android actually renders at the
+                // streamed size: pair a 360x800 panel with a native-resolution
+                // stream so nothing is downscaled. Same pixels as Turbo, but
+                // sharp instead of resampled.
+                const applyPanel = async () => {
+                  if (!adb) return;
+                  try {
+                    if (next === 'scrcpy-crisp' && !crispPanelRef.current) {
+                      await runAdbShell(
+                        adb,
+                        `wm size ${CRISP_PANEL.size}; wm density ${CRISP_PANEL.density}`
+                      );
+                      crispPanelRef.current = true;
+                    } else if (next !== 'scrcpy-crisp' && crispPanelRef.current) {
+                      await runAdbShell(adb, 'wm size 720x1600; wm density 320');
+                      crispPanelRef.current = false;
+                    }
+                  } catch {
+                    // Panel change is best-effort; the stream still switches.
+                  }
+                };
+                void applyPanel().then(() => {
+                  setStreamMode(next);
+                  if (next !== 'paused') setLastActiveMode(next);
+                  setPanelNonce((n) => n + 1);
+                });
               }}
               className={`px-2 py-1 rounded-lg text-xs font-mono border outline-none ${
                 wholeScreen
@@ -880,6 +923,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               {isScrcpyWebCodecsSupported() && (
                 <>
+                  <option value="scrcpy-crisp">Crisp · 1:1 panel</option>
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
                   <option value="scrcpy-fast">60 FPS · Sharp (1.3k)</option>
                   <option value="scrcpy-hd">60 FPS · HD (native)</option>
