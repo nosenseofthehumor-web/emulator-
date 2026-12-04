@@ -149,74 +149,41 @@ jobs:
 
           Get-ChildItem stage | Select-Object Name
 
-      - name: Build self-extracting DroidPocket-Setup.exe
+      - name: Build DroidPocket-Setup.exe (NSIS)
         shell: pwsh
         run: |
           try {
             $ErrorActionPreference = "Stop"
-            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
-            if (-not (Test-Path $sevenZip)) { throw "7-Zip not found on the runner" }
 
-            # CRITICAL: "7z.sfx" is only a plain extractor - it silently ignores
-            # RunProgram and just unpacks the payload (that is the v0.1.0 bug).
-            # The installer-capable modules (7zSD.sfx / 7zS.sfx) ship in the
-            # separate "7-Zip Extra" package.
-            Write-Host "Fetching 7-Zip Extra (installer SFX modules) ..."
-            $dl = Invoke-WebRequest -Uri "https://www.7-zip.org/download.html" -UseBasicParsing
-            $m = [regex]::Match($dl.Content, 'a/(7z[0-9]+-extra\.7z)')
-            if (-not $m.Success) { throw "could not find the 7-Zip Extra download link" }
-            $extraName = $m.Groups[1].Value
-            $extraUrl = "https://www.7-zip.org/a/$extraName"
-            Write-Host "  $extraUrl"
-            Invoke-WebRequest -Uri $extraUrl -OutFile extra.7z -UseBasicParsing
-            & $sevenZip x extra.7z -oextra -y | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "failed to extract 7-Zip Extra" }
-
-            # Do not assume the archive layout - find any SFX module it shipped.
-            $listing = (Get-ChildItem -Path extra -Recurse -File | Select-Object -First 40 | ForEach-Object {
-              "$($_.FullName.Substring((Resolve-Path extra).Path.Length).TrimStart('\')) ($([math]::Round($_.Length/1KB,0)) KB)"
-            }) -join "; "
-            $sfxModule = Get-ChildItem -Path extra -Recurse -File -Include "*.sfx" |
-              Sort-Object Length -Descending | Select-Object -First 1
-            if (-not $sfxModule) {
-              Write-Host "Contents of 7-Zip Extra: $listing"
-              throw "no .sfx module in 7-Zip Extra. Contents: $listing"
+            # 7-Zip's "Extra" package no longer ships installer SFX modules, and the
+            # bundled 7z.sfx is a plain extractor that ignores RunProgram (that was
+            # the v0.1.0 bug). NSIS is the standard tool for a real installer.
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+            if (-not (Test-Path $makensis)) {
+              Write-Host "Installing NSIS ..."
+              choco install nsis -y --no-progress | Out-Host
+              if (-not (Test-Path $makensis)) {
+                $found = Get-ChildItem "C:\Program Files*\NSIS\makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($found) { $makensis = $found.FullName }
+              }
             }
-            $sfxModule = $sfxModule.FullName
-            Write-Host "Using installer SFX module: $sfxModule ($([math]::Round((Get-Item $sfxModule).Length/1KB,1)) KB)"
-            Write-Host "::notice title=release-windows-sfxmodule::$([System.IO.Path]::GetFileName($sfxModule))"
+            if (-not (Test-Path $makensis)) { throw "makensis.exe not found after installing NSIS" }
+            Write-Host "Using $makensis"
+            & $makensis /VERSION | Out-Host
 
-            & $sevenZip a -t7z -mx=1 payload.7z ".\stage\*" | Out-Null
-            if (-not (Test-Path payload.7z)) { throw "payload.7z was not created" }
-
-            # GUIMode 2 = no extraction dialog; RunProgram starts setup.ps1 which
-            # relocates itself to %LOCALAPPDATA%\DroidPocket and relaunches detached.
-            $sfxConfig = @(
-              ';!@Install@!UTF-8!',
-              'Title="DroidPocket for Windows"',
-              'RunProgram="powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1"',
-              'GUIMode="2"',
-              ';!@InstallEnd@!'
-            ) -join "`r`n"
-            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-
-            cmd /c copy /b "$sfxModule" + sfx.txt + payload.7z DroidPocket-Setup.exe | Out-Null
-            if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not created" }
-
-            # Fail loudly if the installer config is not actually at the head of the file.
-            $head = [System.IO.File]::ReadAllBytes("DroidPocket-Setup.exe")[0..4095]
-            $headText = [System.Text.Encoding]::ASCII.GetString($head)
-            if ($headText -notmatch 'Install@') { throw "SFX config block missing from the exe header - wrong SFX module" }
-            Write-Host "SFX header verified (installer config present)."
+            Copy-Item cloud-android/windows/installer.nsi . -Force
+            & $makensis /V3 installer.nsi | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "makensis exited $LASTEXITCODE" }
+            if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not produced" }
 
             $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
             $sha = (Get-FileHash DroidPocket-Setup.exe -Algorithm SHA256).Hash.ToLower()
             Write-Host "DroidPocket-Setup.exe = $mb MB  sha256=$sha"
             "$sha  DroidPocket-Setup.exe" | Set-Content -Path DroidPocket-Setup.exe.sha256 -Encoding ASCII
-            Write-Host "::notice title=release-windows-exe::$mb MB sha256=$sha"
+            Write-Host "::notice title=release-windows-exe::NSIS $mb MB sha256=$sha"
             if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
           } catch {
-            Write-Host "::error title=release-windows-sfx::$($_.Exception.Message)"
+            Write-Host "::error title=release-windows-nsis::$($_.Exception.Message)"
             Write-Host $_.ScriptStackTrace
             throw
           }
