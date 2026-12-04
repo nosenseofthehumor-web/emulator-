@@ -14,6 +14,9 @@
  */
 
 const VERIFIER_KEY = 'droidpocket_code_verifier_v1';
+const OWNER_KEY = 'droidpocket_code_owner_v1';
+/** Keys that belong to whichever code last drove the emulator. */
+const SESSION_OWNED_KEYS = ['droidpocket_ws_url', 'droidpocket_session_id_v1'];
 const SALT = 'droidpocket-code-v1:';
 
 let activeCode = '';
@@ -55,12 +58,31 @@ async function digest(code: string): Promise<string> {
   return `weak-${(hash >>> 0).toString(16)}`;
 }
 
+/**
+ * A saved tunnel URL is only valid for the session that produced it. When a
+ * different code takes over this device, anything remembered from the previous
+ * session must go — otherwise auto-connect would try to stream someone else's
+ * emulator (or, worse, silently reconnect to an old one).
+ */
+function bindDeviceTo(verifier: string): void {
+  try {
+    const previous = localStorage.getItem(OWNER_KEY) || '';
+    if (previous && previous !== verifier) {
+      for (const key of SESSION_OWNED_KEYS) localStorage.removeItem(key);
+    }
+    localStorage.setItem(OWNER_KEY, verifier);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /** First-run: remember only the verifier, and keep the code in memory. */
 export async function createCode(code: string): Promise<void> {
   const trimmed = code.trim();
   const verifier = await digest(trimmed);
   try {
     localStorage.setItem(VERIFIER_KEY, verifier);
+    bindDeviceTo(verifier);
   } catch {
     // Ignore storage errors; the session still works for this page load.
   }
@@ -84,6 +106,7 @@ export async function verifyCode(code: string): Promise<boolean> {
   }
   const verifier = await digest(trimmed);
   if (verifier !== stored) return false;
+  bindDeviceTo(verifier);
   setActiveCode(trimmed);
   return true;
 }
