@@ -270,7 +270,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 function createFastRenderer(canvas: HTMLCanvasElement) {
   if (WebGLVideoFrameRenderer.isSupported) {
     try {
-      return new WebGLVideoFrameRenderer(canvas, false);
+      // enableCapture => preserveDrawingBuffer: true. Reading a WebGL canvas
+      // whose buffer is not preserved is undefined once the frame is composited,
+      // which made the browser-sharpening overlay pick up cleared buffers and
+      // flicker. Keeping the buffer costs a copy per frame and fixes it.
+      return new WebGLVideoFrameRenderer(canvas, true);
     } catch {
       // Canvas may already hold a 2d/bitmap context; fall back to Bitmap renderer
     }
