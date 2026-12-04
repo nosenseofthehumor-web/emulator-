@@ -35,6 +35,7 @@ import {
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
   CRISP_PANELS,
+  bridgeHost,
   isCrispMode,
   isScrcpyWebCodecsSupported,
   targetFpsForMode,
@@ -434,6 +435,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       )
     );
     lines.push(await probe('coders', 'dumpsys media.codec | grep -m 6 -i "c2.android.*avc"'));
+    const host = bridgeHost();
+    lines.push(
+      `bridge: ${host || '(unknown)'} · ${/^(127\.0\.0\.1|localhost)/.test(host) ? 'LOCAL PC (has a GPU)' : 'REMOTE runner (software GPU)'}`
+    );
     lines.push(
       `browser: ${navigator.userAgent.slice(0, 120)}`
     );
@@ -930,6 +935,18 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 }`}
               >
                 {streamStats.fps} fps
+              </span>
+            )}
+            {bridgeHost() && (
+              <span
+                title={`Bridge: ${bridgeHost()}`}
+                className={`px-1.5 py-1 rounded-lg text-[11px] font-mono border ${
+                  /^(127\.0\.0\.1|localhost)/.test(bridgeHost())
+                    ? 'border-slate-600/60 text-slate-400'
+                    : 'border-sky-600/50 text-sky-400'
+                }`}
+              >
+                {/^(127\.0\.0\.1|localhost)/.test(bridgeHost()) ? 'local' : 'cloud'}
               </span>
             )}
             <button

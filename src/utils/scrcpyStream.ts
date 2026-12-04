@@ -176,6 +176,18 @@ export function isLocalBridge(): boolean {
 
 export const STREAM_QUALITY_KEY = 'droidpocket_stream_quality';
 
+/** Host of the bridge this tab is connected to, for the UI to display. */
+export function bridgeHost(): string {
+  if (typeof localStorage === 'undefined') return '';
+  try {
+    const raw = localStorage.getItem('droidpocket_ws_url') || '';
+    if (!raw) return '';
+    return new URL(raw.replace(/^ws/, 'http')).host;
+  } catch {
+    return '';
+  }
+}
+
 export type StreamPresetMode =
   | 'scrcpy-turbo'
   | 'scrcpy-crisp'
