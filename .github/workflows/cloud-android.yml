@@ -25,6 +25,13 @@ env:
   ANDROID_SDK_ROOT: /home/runner/.droidpocket-android/sdk
   ANDROID_AVD_HOME: /home/runner/.droidpocket-android/avd
   EMU_RAM: "3584"
+  # The AVD's physical panel, not the streamed size. SwiftShader on the host
+  # touches every pixel of it each frame, so it is set to the panel we actually
+  # stream (1:1, 360x800@160 is the same 360dp-wide layout as 720x1560@300).
+  # Roll back by setting these to 720 / 1560 / 300 and bumping the cache key.
+  EMU_WIDTH: "360"
+  EMU_HEIGHT: "800"
+  EMU_DPI: "160"
 
 concurrency:
   # Keyed by session so different users get their own runner instead of queueing
@@ -108,7 +115,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v3
+          key: droidpocket-fastsnap-a36-v4
 
       - name: Build & Seal Clean Quickboot Snapshot (First Run Only)
         if: steps.snap-cache.outputs.cache-hit != 'true'
@@ -126,7 +133,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.droidpocket-android
-          key: droidpocket-fastsnap-a36-v3
+          key: droidpocket-fastsnap-a36-v4
 
       - name: Boot Android 16 from Snapshot (~6s) + Parallel HTTPS Tunnel
         env:

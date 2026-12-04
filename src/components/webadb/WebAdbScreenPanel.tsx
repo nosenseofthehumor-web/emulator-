@@ -570,7 +570,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         .filter((l) => l && !l.includes("'") && !l.includes('"'))
         .filter((l) => /SurfaceView|Application|Scrcpy|com\.android\.(?!systemui)/i.test(l));
       for (const layer of candidates.slice(0, 3)) {
-        fps = parse(await sh(`dumpsys SurfaceFlinger --latency '${layer}'`));
+        // Double quotes, never single: this transport wraps the whole command in
+        // single quotes, so an embedded ' ends the wrapper and the device shell
+        // receives a truncated command. That is why every quoting attempt so far
+        // came back empty, and why commands without quotes always worked.
+        fps = parse(await sh(`dumpsys SurfaceFlinger --latency "${layer}"`));
         if (fps) break;
       }
     }
@@ -740,6 +744,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     // `dumpsys media.codec` does not exist on Android 16; the codec process does.
     lines.push(await probe('codec-process', 'pidof media.swcodec'));
+    lines.push(
+      await probe('display', 'dumpsys display | grep refreshRate | sed -n 1,3p')
+    );
     const host = bridgeHost();
     lines.push(
       `bridge: ${host || '(unknown)'} · ${/^(127\.0\.0\.1|localhost)/.test(host) ? 'LOCAL PC (has a GPU)' : 'REMOTE runner (software GPU)'}`
