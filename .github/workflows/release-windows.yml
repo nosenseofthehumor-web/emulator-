@@ -172,8 +172,12 @@ jobs:
             & $makensis /VERSION | Out-Host
 
             Copy-Item cloud-android/windows/installer.nsi . -Force
-            & $makensis /V3 installer.nsi | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "makensis exited $LASTEXITCODE" }
+            $nsisOut = & $makensis /V3 installer.nsi 2>&1 | Out-String
+            Write-Host $nsisOut
+            if ($LASTEXITCODE -ne 0) {
+              $tail = ($nsisOut -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 5) -join " | "
+              throw "makensis exited $LASTEXITCODE : $tail"
+            }
             if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not produced" }
 
             $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)

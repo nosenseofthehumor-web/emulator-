@@ -33,7 +33,9 @@ SetAutoClose true
 
 Function LaunchDroidPocket
   ; A real console window: setup.ps1 prints download progress and errors there.
-  ExecShell "open" "powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\setup.ps1"'
+  ; NSIS needs $\" for a literal quote - mixing ' and " inside one argument is a
+  ; compile error (that is what broke the v0.1.2 build).
+  ExecShell "open" "powershell.exe" "-NoProfile -ExecutionPolicy Bypass -File $\"$INSTDIR\setup.ps1$\""
 FunctionEnd
 
 Section "DroidPocket" SEC_MAIN
