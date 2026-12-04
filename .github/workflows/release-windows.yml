@@ -60,7 +60,9 @@ jobs:
             Write-Host "cmdline-tools zip: $([math]::Round((Get-Item ct.zip).Length/1MB,1)) MB"
             Expand-Archive -Path ct.zip -DestinationPath "$sdk/cmdline-tools" -Force
             if (Test-Path "$sdk/cmdline-tools/cmdline-tools") {
-              Rename-Item "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+              # Rename-Item takes a NEW NAME, not a path - passing "dir/latest" throws
+              # "Cannot rename ... because it represents a path or device name".
+              Rename-Item -LiteralPath "$sdk/cmdline-tools/cmdline-tools" -NewName "latest"
             }
             $sdkmanager = "$sdk/cmdline-tools/latest/bin/sdkmanager.bat"
             if (-not (Test-Path $sdkmanager)) { throw "sdkmanager.bat not found at $sdkmanager" }
