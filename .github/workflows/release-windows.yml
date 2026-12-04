@@ -1,0 +1,165 @@
+name: Release Windows Installer
+
+# Builds a single double-clickable DroidPocket-Setup.exe containing the Android
+# emulator + platform-tools + portable Node + the ADB bridge.
+#
+# The Android 16 Play Store system image is NOT bundled: Google's SDK licence
+# forbids redistribution, so setup.ps1 downloads it from dl.google.com once on
+# first run (under the user's own licence acceptance).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  windows-installer:
+    name: Build DroidPocket-Setup.exe
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v) { $v = "${{ github.ref_name }}" }
+          if (-not $v) { $v = "v0.1.0" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - name: Download Android SDK pieces (emulator + platform-tools)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = "stage/sdk"
+          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+
+          # cmdline-tools gives us a reliable way to fetch the right emulator build
+          # (parsing repository2-3.xml by hand is brittle).
+          $ctUrl = "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip"
+          Write-Host "Downloading cmdline-tools ..."
+          Invoke-WebRequest -Uri $ctUrl -OutFile ct.zip
+          Expand-Archive -Path ct.zip -DestinationPath "$sdk/cmdline-tools" -Force
+          Rename-Item "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+
+          $env:JAVA_HOME = (Get-ChildItem "C:\Program Files\Java","C:\hostedtoolcache\windows\Java" -Directory -ErrorAction SilentlyContinue |
+                            Select-Object -First 1).FullName
+          $sdkmanager = "$sdk/cmdline-tools/latest/bin/sdkmanager.bat"
+          Write-Host "Installing emulator + platform-tools ..."
+          "y`ny`ny`ny`ny`ny`n" | & $sdkmanager --sdk_root=$sdk --licenses | Out-Null
+          & $sdkmanager --sdk_root=$sdk "platform-tools" "emulator"
+          if (-not (Test-Path "$sdk/emulator/emulator.exe")) { throw "emulator.exe missing after sdkmanager" }
+          Remove-Item -Recurse -Force "$sdk/cmdline-tools"   # not needed at runtime
+          Remove-Item -Force ct.zip
+
+      - name: Download portable Node.js
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $index = Invoke-RestMethod "https://nodejs.org/dist/index.json"
+          $rel = $index | Where-Object { $_.version -like "v22.*" -and $_.files -contains "win-x64-zip" } | Select-Object -First 1
+          if (-not $rel) { $rel = $index | Where-Object { $_.files -contains "win-x64-zip" } | Select-Object -First 1 }
+          $zip = "node-$($rel.version)-win-x64.zip"
+          Write-Host "Node $($rel.version)"
+          Invoke-WebRequest -Uri "https://nodejs.org/dist/$($rel.version)/$zip" -OutFile node.zip
+          Expand-Archive -Path node.zip -DestinationPath node-tmp -Force
+          Move-Item "node-tmp/node-$($rel.version)-win-x64" "stage/node"
+          Remove-Item -Recurse -Force node-tmp, node.zip
+
+      - name: Assemble payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item cloud-android/bridge.mjs stage/bridge.mjs
+          Copy-Item cloud-android/windows/setup.ps1 stage/setup.ps1
+          "${{ steps.ver.outputs.version }}" | Set-Content -Path stage/version.txt -Encoding ASCII
+
+          $readme = @(
+            'DroidPocket for Windows - Android 16 + Google Play in your browser',
+            '==================================================================',
+            '',
+            '1. Double-click DroidPocket-Setup.exe',
+            '2. First run downloads the Android 16 Play Store system image (~1.3 GB, once).',
+            '3. Your browser opens already connected to the local emulator.',
+            '',
+            'Requires: Windows 10/11 x64, hardware virtualization (VT-x/AMD-V) enabled in BIOS,',
+            'and the Windows "Hypervisor Platform" feature ON (the installer tells you how).',
+            '',
+            'The installer lives in %LOCALAPPDATA%\DroidPocket. Delete that folder to uninstall.',
+            'Nothing is written to the registry.',
+            '',
+            'Prefer no installer? Run cloud-android/run-local.sh inside WSL2 instead.'
+          ) -join "`n"
+          Set-Content -Path stage/README.txt -Value $readme -Encoding UTF8
+
+          Get-ChildItem stage | Select-Object Name
+
+      - name: Build self-extracting DroidPocket-Setup.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip not found on the runner" }
+
+          & $sevenZip a -t7z -mx=1 payload.7z ".\stage\*" | Out-Null
+          if (-not (Test-Path payload.7z)) { throw "payload.7z was not created" }
+
+          $sfxConfig = @(
+            ';!@Install@!UTF-8!',
+            'Title="DroidPocket for Windows"',
+            'BeginPrompt="Install and start Android 16 + Google Play?"',
+            'RunProgram="powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1"',
+            'GUIMode="2"',
+            ';!@InstallEnd@!'
+          ) -join "`r`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "sfx.txt"), $sfxConfig, (New-Object System.Text.UTF8Encoding($false)))
+
+          $sfxModule = "C:\Program Files\7-Zip\7z.sfx"
+          if (-not (Test-Path $sfxModule)) { throw "7z.sfx not found" }
+
+          cmd /c copy /b "$sfxModule" + sfx.txt + payload.7z DroidPocket-Setup.exe | Out-Null
+          if (-not (Test-Path DroidPocket-Setup.exe)) { throw "DroidPocket-Setup.exe was not created" }
+
+          $mb = [math]::Round((Get-Item DroidPocket-Setup.exe).Length / 1MB, 1)
+          Write-Host "DroidPocket-Setup.exe = $mb MB"
+          if ($mb -gt 1900) { throw "exe exceeds GitHub's 2 GB release-asset limit ($mb MB)" }
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $notes = @(
+            "## DroidPocket for Windows — $v",
+            '',
+            'One double-click: Android 16 + Google Play, streamed to your browser with your own GPU.',
+            '',
+            '* **Download:** `DroidPocket-Setup.exe` below',
+            "* **First run** fetches the Play Store system image (~1.3 GB) once — Google's SDK licence does not allow bundling it.",
+            '* **Needs:** Windows 10/11 x64, VT-x/AMD-V enabled, and the *Hypervisor Platform* Windows feature (the installer offers to enable it for you).',
+            '',
+            'The Android emulator, platform-tools, Node.js and the ADB bridge are all inside.'
+          ) -join "`n"
+          Set-Content -Path notes.md -Value $notes -Encoding UTF8
+          gh release view $v 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $v DroidPocket-Setup.exe --clobber
+            gh release edit $v --notes-file notes.md
+          } else {
+            gh release create $v DroidPocket-Setup.exe --title "DroidPocket for Windows $v" --notes-file notes.md
+          }
