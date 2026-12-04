@@ -172,11 +172,17 @@ jobs:
             & $sevenZip x extra.7z -oextra -y | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "failed to extract 7-Zip Extra" }
 
-            $sfxModule = $null
-            foreach ($candidate in @("extra/x64/7zSD.sfx", "extra/7zSD.sfx", "extra/7zS.sfx", "extra/x64/7zS.sfx")) {
-              if (Test-Path $candidate) { $sfxModule = (Resolve-Path $candidate).Path; break }
+            # Do not assume the archive layout - find any SFX module it shipped.
+            $listing = (Get-ChildItem -Path extra -Recurse -File | Select-Object -First 40 | ForEach-Object {
+              "$($_.FullName.Substring((Resolve-Path extra).Path.Length).TrimStart('\')) ($([math]::Round($_.Length/1KB,0)) KB)"
+            }) -join "; "
+            $sfxModule = Get-ChildItem -Path extra -Recurse -File -Include "*.sfx" |
+              Sort-Object Length -Descending | Select-Object -First 1
+            if (-not $sfxModule) {
+              Write-Host "Contents of 7-Zip Extra: $listing"
+              throw "no .sfx module in 7-Zip Extra. Contents: $listing"
             }
-            if (-not $sfxModule) { throw "no installer SFX module (7zSD.sfx/7zS.sfx) in 7-Zip Extra" }
+            $sfxModule = $sfxModule.FullName
             Write-Host "Using installer SFX module: $sfxModule ($([math]::Round((Get-Item $sfxModule).Length/1KB,1)) KB)"
             Write-Host "::notice title=release-windows-sfxmodule::$([System.IO.Path]::GetFileName($sfxModule))"
 
