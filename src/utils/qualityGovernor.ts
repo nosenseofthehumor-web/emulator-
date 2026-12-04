@@ -65,7 +65,7 @@ export interface GovernorOptions {
 
 const WARMUP_MS = 4_000;
 const MIN_HOLD_BEFORE_UP_MS = 20_000;
-const DISTRESS_SAMPLES_TO_DROP = 2;
+const DISTRESS_SAMPLES_TO_DROP = 3;
 const HEALTHY_DRAG_SAMPLES_TO_RISE = 4;
 const CEILING_RELAX_MS = 5 * 60_000;
 /**
@@ -77,7 +77,7 @@ const CEILING_RELAX_MS = 5 * 60_000;
  * noise of 26 fps, so trading a third of the sharpness for ~1 fps was a loss
  * every time it was taken.
  */
-const HARD_FPS_COLLAPSE = 20;
+const HARD_FPS_COLLAPSE = 15;
 
 export class QualityGovernor {
   rung: number;
@@ -197,9 +197,10 @@ export class QualityGovernor {
   }
 }
 
-// v4: the ladder gained a Smooth rung below Sharp (960/1280/native), so a rung
-// recorded by v3 points at the wrong preset. Start clean on Sharp.
-const KEY_PREFIX = 'droidpocket_auto_quality_v4:';
+// v5: the governor is now far less eager to step down (collapse threshold 15,
+// three samples to drop) and starts at Sharp. Clear any ceiling recorded by v4
+// so a previous step-down does not pin the user to Smooth.
+const KEY_PREFIX = 'droidpocket_auto_quality_v5:';
 
 export interface SavedAutoQuality {
   rung: number;
