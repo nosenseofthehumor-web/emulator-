@@ -13,7 +13,12 @@ param(
   [switch]$NoBrowser,
   [int]$Port = 7860,
   [string]$Ram = "",
-  [string]$Cores = ""
+  [string]$Cores = "",
+  # "angle_indirect" (D3D11), "host" (desktop OpenGL), "swiftshader_indirect" (CPU).
+  # Empty = try them in that order and keep the first backend that stays alive.
+  [string]$Gpu = "",
+  # Panel resolution Android renders at. "native" keeps 1080x2400.
+  [string]$Panel = "720x1600"
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,7 +60,8 @@ if ($Here -ne $Home_) {
     Set-Content -Path $installedMarker -Value $thisVersion -Encoding ASCII
   }
   $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Home_ "setup.ps1"),
-               "-Port", "$Port", "-Ram", "$Ram", "-Cores", "$Cores")
+               "-Port", "$Port", "-Ram", "$Ram", "-Cores", "$Cores",
+               "-Gpu", "$Gpu", "-Panel", "$Panel")
   if ($NoBrowser) { $argList += "-NoBrowser" }
   Start-Process powershell -ArgumentList $argList -WorkingDirectory $Home_
   exit 0
@@ -268,7 +274,7 @@ hw.lcd.width=1080
 hw.lcd.height=2400
 hw.lcd.density=420
 hw.gpu.enabled=yes
-hw.gpu.mode=host
+hw.gpu.mode=auto
 hw.keyboard=yes
 hw.mainKeys=no
 hw.audioInput=no
@@ -291,17 +297,37 @@ $Token = (Get-Content $TokenFile -Raw).Trim()
 # --------------------------------------------------------------- emulator ----
 Say ""
 Say "Starting Android 16 + Google Play (first boot takes a few minutes)..."
-$emuArgs = @(
-  "-avd", $AvdName,
-  "-no-window", "-no-audio", "-no-boot-anim", "-no-metrics",
-  "-camera-back", "none", "-camera-front", "none",
-  "-skip-adb-auth",
-  "-gpu", "host",
-  "-memory", $Ram,
-  "-cores", $Cores
-)
-$emu = Start-Process -FilePath $Emulator -ArgumentList $emuArgs -PassThru -WindowStyle Hidden
-Say "  emulator pid $($emu.Id)"
+# GPU backend matters a lot on Windows: "host" hands the emulator the desktop
+# OpenGL driver directly, which is slow and crash-prone on Intel iGPUs, while
+# "angle_indirect" translates to D3D11. Try the good one first and fall back
+# only if the emulator dies on startup.
+$GpuCandidates = if ($Gpu) { @($Gpu) } else { @("angle_indirect", "host", "swiftshader_indirect") }
+
+$emu = $null
+foreach ($gpuMode in $GpuCandidates) {
+  $emuArgs = @(
+    "-avd", $AvdName,
+    "-no-window", "-no-audio", "-no-boot-anim", "-no-metrics",
+    "-camera-back", "none", "-camera-front", "none",
+    "-skip-adb-auth",
+    "-gpu", $gpuMode,
+    "-memory", $Ram,
+    "-cores", $Cores
+  )
+  Say "  starting emulator (GPU: $gpuMode, $Cores cores, $Ram MB)..."
+  $emu = Start-Process -FilePath $Emulator -ArgumentList $emuArgs -PassThru -WindowStyle Hidden
+  $alive = $true
+  for ($w = 0; $w -lt 25; $w++) {
+    Start-Sleep -Seconds 1
+    if ($emu.HasExited) { $alive = $false; break }
+  }
+  if ($alive) {
+    Say "  emulator pid $($emu.Id) using '$gpuMode'"
+    break
+  }
+  Say "  GPU backend '$gpuMode' exited immediately, trying the next one..."
+}
+if (-not $emu -or $emu.HasExited) { Fail "The emulator could not start with any GPU backend ($($GpuCandidates -join ', '))." }
 
 if (-not (Test-Path $Adb)) { Fail "adb.exe is missing from platform-tools." }
 & $Adb start-server 2>&1 | Out-Null
@@ -316,11 +342,18 @@ for ($i = 0; $i -lt 180; $i++) {
 }
 if (-not $booted) { Fail "Android did not finish booting in 6 minutes." }
 
-# Keep the panel at its native 1080x2400 / 420dpi. Forcing 720x1600 made the
-# streamed picture soft: scrcpy's max_size caps the LONGEST side, so a
-# 720x1600 screen encoded at max_size=720 was really a 324x720 video.
-Say "  Android is up. Native 1080x2400 panel + max media volume..."
-& $Adb -s emulator-5554 shell "wm size reset; wm density reset" 2>&1 | Out-Null
+# 720x1600 by default: it is what the Smooth preset streams 1:1, and it costs
+# 2.25x less GPU fill + encoder throughput than 1080x2400. Pass -Panel native
+# for the full 1080x2400 panel.
+if ($Panel -eq "native") {
+  $panelCmd = "wm size reset; wm density reset"
+  $panelLabel = "native 1080x2400"
+} else {
+  $panelCmd = "wm size $Panel; wm density 320"
+  $panelLabel = "$Panel @ 320dpi"
+}
+Say "  Android is up. Panel $panelLabel + max media volume..."
+& $Adb -s emulator-5554 shell $panelCmd 2>&1 | Out-Null
 & $Adb -s emulator-5554 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0" 2>&1 | Out-Null
 & $Adb -s emulator-5554 shell "cmd media_session volume --stream 3 --set 15" 2>&1 | Out-Null
 
