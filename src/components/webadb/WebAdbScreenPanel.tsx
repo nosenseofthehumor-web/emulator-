@@ -784,6 +784,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       )
     );
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
+    // Android's advertised maximum is useful for game filtering, but is not
+    // proof that a real ES 3.1 EGL context or all game-required features work.
+    lines.push(await probe('gles-advertised', 'getprop ro.opengles.version'));
+    lines.push(await probe('gles-context', 'dumpsys SurfaceFlinger | sed -n "/GLES: /p"'));
+
     // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
     // which makes dumpsys report "Failed to write ... Broken pipe" onto stderr
     // and pollute the report.

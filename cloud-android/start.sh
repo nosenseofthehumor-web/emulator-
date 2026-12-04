@@ -234,8 +234,20 @@ start_kvm_android16() {
   fi
   EMU_CORES="${EMU_CORES:-$HOST_CORES}"
 
+  # SwANGLE is ANGLE's GLES implementation over SwiftShader Vulkan. Unlike
+  # the legacy SwiftShader GLES backend it can provide GLES 3.1, and does NOT
+  # require /dev/dri or a physical GPU. Preserve explicit operator overrides.
+  GPU_MODE="${EMU_GPU:-swangle_indirect}"
+  echo "  Requested graphics backend: $GPU_MODE"
   SNAP_NAME="droidpocket_fastboot"
   SNAP_DIR="$AVD_DIR/snapshots/$SNAP_NAME"
+  SNAP_GPU_FILE="$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_gpu"
+  # Never load RAM saved with a different renderer. Keep userdata intact.
+  if [ -f "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok" ] && \
+     [ "$(cat "$SNAP_GPU_FILE" 2>/dev/null || true)" != "$GPU_MODE" ]; then
+    echo "  Graphics backend changed; discarding RAM snapshot (keeping Android data)."
+    rm -rf "$SNAP_DIR" "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
+  fi
 
   if [ ! -f "$CFG" ]; then
     echo "  Creating Pixel / Android ${ANDROID_VERSION} AVD ($SYS_PKG)..."
@@ -277,17 +289,6 @@ EOF
   else
     echo "[2/3] Cold Booting Android ${ANDROID_VERSION} (${EMU_CORES} vCPU, ${EMU_RAM} MB RAM)..."
     SNAP_ARGS="-no-snapshot"
-  fi
-
-  # Use swiftshader_indirect on headless cloud VMs without a DRI render node; swangle_indirect when GPU node exists
-  if [ -z "${EMU_GPU:-}" ]; then
-    if [ -e /dev/dri/renderD128 ]; then
-      GPU_MODE="swangle_indirect"
-    else
-      GPU_MODE="swiftshader_indirect"
-    fi
-  else
-    GPU_MODE="$EMU_GPU"
   fi
 
   EMU_LOG="$SDK_BASE/logs/emulator.log"
@@ -338,9 +339,14 @@ EOF
   launch_emu "$GPU_MODE"
   sleep 1
   if ! kill -0 "$EMU_PID" 2>/dev/null && [ "$GPU_MODE" != "swiftshader_indirect" ]; then
-    echo "  GPU mode '$GPU_MODE' exited early; retrying with 'swiftshader_indirect'..."
+    echo "WARNING: GPU mode '$GPU_MODE' exited early; falling back to legacy SwiftShader. GLES 3.1 games may not work."
     find "$ANDROID_AVD_HOME" -name "*.lock" -exec rm -rf {} + 2>/dev/null || true
-    launch_emu "swiftshader_indirect"
+    # A renderer fallback must cold-boot, not restore incompatible SwANGLE RAM.
+    SNAP_ARGS="-no-snapshot-load -no-snapshot-save"
+    RESTORING_SNAP=0
+    rm -rf "$SNAP_DIR" "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
+    GPU_MODE="swiftshader_indirect"
+    launch_emu "$GPU_MODE"
   fi
 
   if [ "$RESTORING_SNAP" -eq 1 ]; then
@@ -402,6 +408,12 @@ EOF
   fi
 
   SERIAL="emulator-5554"
+  GLES_VERSION=$(timeout 5 "$ADB_BIN" -s "$SERIAL" shell getprop ro.opengles.version 2>/dev/null | tr -d '\r\n ' || true)
+  echo "  Graphics backend: $GPU_MODE; Android advertised GLES version: ${GLES_VERSION:-unknown}"
+  if [[ "$GLES_VERSION" =~ ^[0-9]{1,9}$ ]] && [ "$GLES_VERSION" -lt 196609 ]; then
+    echo "WARNING: Android advertises less than GLES 3.1; games requiring ES 3.1 may refuse to launch."
+  fi
+  # This is a declared capability, not proof a game's EGL context will succeed.
   if [ "$RESTORING_SNAP" -eq 0 ]; then
     # Wait for boot animation & System UI to settle cleanly before tuning or saving snapshot
     for _ in $(seq 1 20); do
@@ -427,6 +439,7 @@ EOF
     sleep 2
     SNAP_OUT=$(timeout 120 "$ADB_BIN" -s emulator-5554 emu avd snapshot save "$SNAP_NAME" 2>&1 || true)
     if echo "$SNAP_OUT" | grep -q "OK"; then
+      printf '%s\n' "$GPU_MODE" > "$SNAP_GPU_FILE"
       touch "$ANDROID_AVD_HOME/snapshot_${AVD_NAME}_ok"
       echo "  Quickboot snapshot saved!"
     else
