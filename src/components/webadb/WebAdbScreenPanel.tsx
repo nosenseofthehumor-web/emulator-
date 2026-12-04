@@ -32,8 +32,10 @@ import {
 } from 'lucide-react';
 import type { AutoStopPolicy, CloudBackendMode } from '../../utils/codespaceLifecycle';
 import {
-  CRISP_PANEL,
+  CRISP_PANELS,
+  isCrispMode,
   isScrcpyWebCodecsSupported,
+  targetFpsForMode,
   preferredStreamMode,
   rememberStreamMode,
   type ScrcpyPreset,
@@ -57,6 +59,8 @@ import {
 type StreamMode =
   | 'scrcpy-turbo'
   | 'scrcpy-crisp'
+  | 'scrcpy-crisp-m'
+  | 'scrcpy-crisp-l'
   | 'scrcpy-fast'
   | 'scrcpy-hd'
   | 'fb-5'
@@ -184,7 +188,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   // Bumped after the Android panel is resized so the stream reconnects at the
   // new resolution instead of waiting for the next manual change.
   const [panelNonce, setPanelNonce] = useState(0);
-  const crispPanelRef = useRef(false);
+  const crispPanelRef = useRef<string | null>(null);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -197,11 +201,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   });
 
   const webUsbOk = isWebUsbSupported();
-  const isScrcpyMode =
-    streamMode === 'scrcpy-turbo' ||
-    streamMode === 'scrcpy-crisp' ||
-    streamMode === 'scrcpy-fast' ||
-    streamMode === 'scrcpy-hd';
+  const isScrcpyMode = streamMode.startsWith('scrcpy-');
 
   const enqueueControl = useCallback((fn: () => Promise<void>) => {
     controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
@@ -233,23 +233,17 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!adb || streamMode === 'paused') return;
 
-    if (
-      streamMode === 'scrcpy-turbo' ||
-      streamMode === 'scrcpy-crisp' ||
-      streamMode === 'scrcpy-fast' ||
-      streamMode === 'scrcpy-hd'
-    ) {
+    if (isScrcpyMode) {
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
-      const basePreset: ScrcpyPreset =
-        streamMode === 'scrcpy-hd'
+      const basePreset: ScrcpyPreset = isCrispMode(streamMode)
+        ? 'crisp'
+        : streamMode === 'scrcpy-hd'
           ? 'hd'
           : streamMode === 'scrcpy-fast'
             ? 'fast'
-            : streamMode === 'scrcpy-crisp'
-              ? 'crisp'
-              : 'turbo';
+            : 'turbo';
       const attempts: Array<{
         preset: ScrcpyPreset;
         audio: boolean;
@@ -372,10 +366,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!isScrcpyMode || !streamStats) return;
     if (streamMode === 'scrcpy-turbo' || autoDowngradedRef.current) return;
+    // Judge against what this mode actually asked for: a 30 fps mode holding
+    // 27 fps is healthy, not a failure to drop to Turbo over.
+    const target = targetFpsForMode(streamMode);
+    const belowTarget = streamStats.fps > 0 && streamStats.fps < target * 0.7;
     // rx >= fps means the packets are arriving and the browser is the bottleneck;
     // shrinking the video would not help then.
-    const phoneIsStarving = streamStats.rx < 42 || streamStats.rx <= streamStats.fps * 1.25;
-    if (streamStats.fps > 0 && streamStats.fps < 42 && phoneIsStarving) {
+    const phoneIsStarving = streamStats.rx < target * 0.7 || streamStats.rx <= streamStats.fps * 1.25;
+    if (belowTarget && phoneIsStarving) {
       lowFpsReadingsRef.current += 1;
       if (lowFpsReadingsRef.current >= 3) {
         lowFpsReadingsRef.current = 0;
@@ -871,9 +869,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               <span
                 title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
-                  streamStats.fps >= 50
+                  streamStats.fps >= targetFpsForMode(streamMode) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
-                    : streamStats.fps >= 35
+                    : streamStats.fps >= targetFpsForMode(streamMode) * 0.6
                       ? 'border-amber-600/60 text-amber-500'
                       : 'border-red-600/60 text-red-500'
                 }`}
@@ -895,15 +893,18 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 const applyPanel = async () => {
                   if (!adb) return;
                   try {
-                    if (next === 'scrcpy-crisp' && !crispPanelRef.current) {
-                      await runAdbShell(
-                        adb,
-                        `wm size ${CRISP_PANEL.size}; wm density ${CRISP_PANEL.density}`
-                      );
-                      crispPanelRef.current = true;
-                    } else if (next !== 'scrcpy-crisp' && crispPanelRef.current) {
+                    if (isCrispMode(next)) {
+                      const panel = CRISP_PANELS[next];
+                      if (crispPanelRef.current !== panel.size) {
+                        await runAdbShell(
+                          adb,
+                          `wm size ${panel.size}; wm density ${panel.density}`
+                        );
+                        crispPanelRef.current = panel.size;
+                      }
+                    } else if (crispPanelRef.current) {
                       await runAdbShell(adb, 'wm size 720x1600; wm density 320');
-                      crispPanelRef.current = false;
+                      crispPanelRef.current = null;
                     }
                   } catch {
                     // Panel change is best-effort; the stream still switches.
@@ -923,7 +924,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               {isScrcpyWebCodecsSupported() && (
                 <>
-                  <option value="scrcpy-crisp">Crisp · 1:1 panel</option>
+                  <option value="scrcpy-crisp">Crisp · 360x800 (1:1)</option>
+                  <option value="scrcpy-crisp-m">Crisp M · 432x960 (1:1)</option>
+                  <option value="scrcpy-crisp-l">Crisp L · 540x1200 (1:1)</option>
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
                   <option value="scrcpy-fast">60 FPS · Sharp (1.3k)</option>
                   <option value="scrcpy-hd">60 FPS · HD (native)</option>

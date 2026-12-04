@@ -109,10 +109,13 @@ const PRESETS: Record<
   // frame) but nothing is downscaled, so text is genuinely sharp instead of
   // resampled mush. This is the preset the panel switcher pairs with.
   crisp: {
+    // Native resolution (no max_size) so nothing is resampled. VBR instead of
+    // CBR: rate-controlled CBR starves high-motion scenes like sport, which is
+    // exactly what made the picture look like a 3gp clip.
     maxSize: 0,
-    videoBitRate: 3_000_000,
+    videoBitRate: 8_000_000,
     maxFps: 30,
-    codecOpts: 'i-frame-interval=2,max-bframes=0,bitrate-mode=2,priority=0',
+    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
   fast: {
     maxSize: 1280,
@@ -176,18 +179,41 @@ export const STREAM_QUALITY_KEY = 'droidpocket_stream_quality';
 export type StreamPresetMode =
   | 'scrcpy-turbo'
   | 'scrcpy-crisp'
+  | 'scrcpy-crisp-m'
+  | 'scrcpy-crisp-l'
   | 'scrcpy-fast'
   | 'scrcpy-hd';
 
 const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-turbo',
   'scrcpy-crisp',
+  'scrcpy-crisp-m',
+  'scrcpy-crisp-l',
   'scrcpy-fast',
   'scrcpy-hd',
 ];
 
-/** Android panel that makes `crisp` a 1:1 stream instead of a downscale. */
-export const CRISP_PANEL = { size: '360x800', density: '160' } as const;
+/**
+ * Panels where the streamed video is the panel's own resolution (1:1), so the
+ * encode cost is the panel's pixel count and nothing is resampled. Bigger panel
+ * = more real pixels = more detail, at proportionally more encode cost.
+ */
+export type CrispMode = 'scrcpy-crisp' | 'scrcpy-crisp-m' | 'scrcpy-crisp-l';
+
+export const CRISP_PANELS: Record<CrispMode, { size: string; density: string }> = {
+  'scrcpy-crisp': { size: '360x800', density: '160' }, // 0.29 MP
+  'scrcpy-crisp-m': { size: '432x960', density: '192' }, // 0.41 MP
+  'scrcpy-crisp-l': { size: '540x1200', density: '240' }, // 0.65 MP
+};
+
+export function isCrispMode(mode: string): mode is CrispMode {
+  return mode in CRISP_PANELS;
+}
+
+/** Frames per second a mode asks for; the UI judges fps against this. */
+export function targetFpsForMode(mode: string): number {
+  return mode === 'scrcpy-turbo' ? 60 : 30;
+}
 
 /** Saved user choice, else the proven-smooth preset. */
 export function preferredStreamMode(): StreamPresetMode {
