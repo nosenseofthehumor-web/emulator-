@@ -546,6 +546,78 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [adb, streamStats?.fps]);
 
   /**
+   * Guest CPU attribution, sampled over a few seconds.
+   *
+   * This is the number that decides "move the encoder to the host". If
+   * media.swcodec (Codec2's software H.264) is burning multiple vCPUs while the
+   * picture is 7 fps, the encoder is the wall and x264 on the runner host would
+   * genuinely help. If it is surfaceflinger (SwiftShader rasterisation instead),
+   * a faster encoder changes nothing and the fix is a smaller panel.
+   *
+   * /proc/stat and /proc/<pid>/stat are used directly because `dumpsys
+   * media.codec` does not exist on Android 16 and `top -o` is not portable.
+   */
+  const measureGuestCpu = useCallback(async (): Promise<string> => {
+    if (!adb) return 'unavailable (no device)';
+    // One shell round-trip per snapshot: total jiffies, then per-process jiffies.
+    const snapshot = [
+      `echo "T $(sed -n '1p' /proc/stat)"`,
+      'for n in surfaceflinger media.swcodec system_server; do',
+      `p=$(pidof $n | awk '{print $1}');`,
+      `[ -n "$p" ] && echo "P $n $(awk '{print $14, $15}' /proc/$p/stat)"`,
+      'done',
+    ].join('; ');
+    const read = async () => {
+      try {
+        return await Promise.race([
+          runAdbShell(adb, snapshot),
+          new Promise<string>((resolve) => setTimeout(() => resolve(''), 6000)),
+        ]);
+      } catch {
+        return '';
+      }
+    };
+    const parse = (raw: string) => {
+      let total = 0;
+      let idle = 0;
+      const procs: Record<string, number> = {};
+      for (const line of raw.split(/\r?\n/)) {
+        const t = line.trim();
+        if (t.startsWith('T cpu ')) {
+          const f = t.split(/\s+/).slice(2).map(Number);
+          if (f.length >= 4) {
+            total = f.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+            idle = (f[3] || 0) + (f[4] || 0); // idle + iowait
+          }
+        } else if (t.startsWith('P ')) {
+          const [, name, u, st] = t.split(/\s+/);
+          procs[name] = (Number(u) || 0) + (Number(st) || 0);
+        }
+      }
+      return { total, idle, procs };
+    };
+
+    const a = parse(await read());
+    if (!a.total) return 'unavailable (could not read /proc/stat)';
+    const startedAt = performance.now();
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const b = parse(await read());
+    const secs = (performance.now() - startedAt) / 1000;
+    const dTotal = b.total - a.total;
+    if (dTotal <= 0 || secs <= 0) return 'unavailable (no CPU jiffies elapsed)';
+
+    const cpus = Math.max(1, Math.round(dTotal / secs / 100));
+    const busyPct = Math.round((100 * (dTotal - (b.idle - a.idle))) / dTotal);
+    const parts: string[] = [];
+    for (const name of ['media.swcodec', 'surfaceflinger', 'system_server']) {
+      const d = (b.procs[name] ?? 0) - (a.procs[name] ?? 0);
+      if (d > 0) parts.push(`${name} ${(d / secs / 100).toFixed(1)} vCPU`);
+    }
+    const head = `busy ${busyPct}% of ${cpus} vCPU`;
+    return parts.length ? `${head} · ${parts.join(' · ')}` : `${head} · no codec/compositor samples`;
+  }, [adb]);
+
+  /**
    * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
    * frames is either an unaccelerated guest (CPU emulated in software) or a
    * healthy guest hitting the software encoder's ceiling. A guest CPU
@@ -570,7 +642,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     lines.push(await probe('panel', 'wm size; wm density'));
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
-    lines.push(await probe('compositor', 'dumpsys SurfaceFlinger | grep -m 3 -i "GLES"'));
+    // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
+    // which makes dumpsys report "Failed to write ... Broken pipe" onto stderr
+    // and pollute the report.
+    lines.push(
+      await probe(
+        'compositor',
+        "dumpsys SurfaceFlinger | sed -n '/GLES/,+2p' | sed -n '1,12p'"
+      )
+    );
     // The decisive number for "should we encode on the host instead?". Two
     // different things bound the picture, and they need opposite fixes:
     //   - the compositor stops producing frames  -> SwiftShader rasterisation is
@@ -579,6 +659,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     //     encoder is the ceiling; moving H.264 to the runner host would help.
     const produced = await measureCompositorFps();
     lines.push(`produced: ${produced}`);
+    lines.push(`cpu: ${await measureGuestCpu()}`);
+    if (streamMode === 'scrcpy-crisp-l') {
+      lines.push(
+        'note: Crisp L (540x1200) is the measured cliff — 0.29 MP holds 27 fps and 0.65 MP falls to 7-8. Auto tops out at 432x960 for that reason.'
+      );
+    }
     lines.push(await probe('webview', 'dumpsys package com.google.android.webview | grep -m 1 versionName'));
     lines.push(await probe('chrome', 'dumpsys package com.android.chrome | grep -m 1 versionName'));
     lines.push(await probe('android-id', 'settings get secure android_id'));
@@ -608,7 +694,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung, measureCompositorFps]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung, measureCompositorFps, measureGuestCpu]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
