@@ -7,10 +7,12 @@ import {
   ScrcpyPointerId,
 } from '@yume-chan/scrcpy';
 import {
+  Activity,
   Camera,
   ChevronLeft,
   Circle,
   Cloud,
+  Copy,
   FolderOpen,
   HardDriveUpload,
   Keyboard,
@@ -189,6 +191,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   // new resolution instead of waiting for the next manual change.
   const [panelNonce, setPanelNonce] = useState(0);
   const crispPanelRef = useRef<string | null>(null);
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const [doctorReport, setDoctorReport] = useState('');
+  const [doctorBusy, setDoctorBusy] = useState(false);
+  const [doctorCopied, setDoctorCopied] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -388,6 +394,53 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       lowFpsReadingsRef.current = 0;
     }
   }, [isScrcpyMode, streamMode, streamStats]);
+
+  /**
+   * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
+   * frames is either an unaccelerated guest (CPU emulated in software) or a
+   * healthy guest hitting the software encoder's ceiling. A guest CPU
+   * throughput number separates the two in one reading.
+   */
+  const runDoctor = useCallback(async () => {
+    if (!adb || doctorBusy) return;
+    setDoctorBusy(true);
+    setDoctorReport('Collecting...');
+    const probe = async (label: string, command: string, timeoutMs = 8000) => {
+      try {
+        const out = await Promise.race([
+          runAdbShell(adb, command),
+          new Promise<string>((resolve) => setTimeout(() => resolve('<timed out>'), timeoutMs)),
+        ]);
+        return `${label}: ${out.trim().replace(/\s*\n\s*/g, ' | ') || '(empty)'}`;
+      } catch (err) {
+        return `${label}: <${err instanceof Error ? err.message : String(err)}>`;
+      }
+    };
+    const lines: string[] = [];
+    lines.push(await probe('panel', 'wm size; wm density'));
+    lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
+    lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
+    lines.push(await probe('compositor', 'dumpsys SurfaceFlinger | grep -m 3 -i "GLES"'));
+    lines.push(await probe('webview', 'dumpsys package com.google.android.webview | grep -m 1 versionName'));
+    lines.push(await probe('chrome', 'dumpsys package com.android.chrome | grep -m 1 versionName'));
+    lines.push(await probe('android-id', 'settings get secure android_id'));
+    // Guest CPU throughput: ~1 GB/s+ means the guest really is virtualised,
+    // low hundreds of MB/s means it is being emulated in software.
+    lines.push(
+      await probe(
+        'guest-cpu',
+        'dd if=/dev/zero of=/dev/null bs=1M count=400 2>&1 | tail -n 1',
+        20000
+      )
+    );
+    lines.push(await probe('coders', 'dumpsys media.codec | grep -m 6 -i "c2.android.*avc"'));
+    lines.push(
+      `browser: ${navigator.userAgent.slice(0, 120)}`
+    );
+    lines.push(`stream: ${streamMode} · ${streamStats ? `${streamStats.fps} fps / ${streamStats.rx} pkt` : 'no session'}`);
+    setDoctorReport(lines.join('\n'));
+    setDoctorBusy(false);
+  }, [adb, doctorBusy, streamMode, streamStats]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -879,6 +932,22 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 {streamStats.fps} fps
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setDoctorOpen(true);
+                void runDoctor();
+              }}
+              title="Device diagnostics (why is it slow?)"
+              aria-label="Device diagnostics"
+              className={`p-1.5 rounded-lg border ${
+                wholeScreen
+                  ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+            </button>
             <select
               aria-label="Stream quality"
               value={streamMode}
@@ -1385,6 +1454,57 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   }}
                   className="w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none outline-none"
                 />
+                {doctorOpen && (
+                  <div
+                    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+                    onClick={() => setDoctorOpen(false)}
+                  >
+                    <div
+                      className="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-3xl max-h-[80vh] flex flex-col shadow-2xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-700">
+                        <span className="text-xs font-semibold text-slate-200">
+                          Device diagnostics
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void runDoctor()}
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700"
+                          >
+                            {doctorBusy ? 'Running...' : 'Re-run'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard
+                                ?.writeText(doctorReport)
+                                .then(() => {
+                                  setDoctorCopied(true);
+                                  setTimeout(() => setDoctorCopied(false), 1500);
+                                })
+                                .catch(() => {});
+                            }}
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-600 text-white hover:bg-emerald-500"
+                          >
+                            {doctorCopied ? 'Copied' : 'Copy'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDoctorOpen(false)}
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                      <pre className="flex-1 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-emerald-300 whitespace-pre-wrap break-words">
+                        {doctorReport || 'Collecting...'}
+                      </pre>
+                    </div>
+                  </div>
+                )}
                 {touchIndicator && (
                   <div
                     className="absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 border-emerald-400/80 bg-emerald-400/20 pointer-events-none"
