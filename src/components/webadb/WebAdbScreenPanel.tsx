@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import { withDeadline } from '../../utils/asyncDeadline';
+import { collectGameGraphicsDiagnostics } from '../../utils/gameGraphicsDiagnostics';
 import {
   AndroidKeyCode,
   AndroidKeyEventAction,
@@ -747,7 +748,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const limit =
       peak >= 40
         ? ' -> the pipeline can reach this; slower readings are the content, not the machine'
-        : ' -> this is the ceiling for this preset';
+        : ' -> observed during this probe; not a proven performance ceiling';
     return `peak ${peak} fps / median ${median} fps while swiping${limit}`;
   }, [adb, isScrcpyMode, frameSize?.h, frameSize?.w]);
 
@@ -757,6 +758,20 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
    * healthy guest hitting the software encoder's ceiling. A guest CPU
    * throughput number separates the two in one reading.
    */
+  const runGameGraphicsDoctor = useCallback(async () => {
+    if (!adb || doctorBusy) return;
+    setDoctorBusy(true);
+    setDoctorCopied(false);
+    setDoctorReport('Collecting eFootball graphics diagnostics. Keep the game error dialog open…');
+    try {
+      setDoctorReport(await collectGameGraphicsDiagnostics((command) => runAdbShell(adb, command)));
+    } catch (error) {
+      setDoctorReport(`Game diagnostics failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setDoctorBusy(false);
+    }
+  }, [adb, doctorBusy]);
+
   const runDoctor = useCallback(async () => {
     if (!adb || doctorBusy) return;
     setDoctorBusy(true);
@@ -1960,9 +1975,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => void runDoctor()}
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700"
+                            disabled={doctorBusy}
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                           >
                             {doctorBusy ? 'Running...' : 'Re-run'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void runGameGraphicsDoctor()}
+                            disabled={doctorBusy}
+                            title="Read eFootball build, CPU translation and graphics logs. Keep the game error dialog open. Does not restart the game."
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            Game graphics
                           </button>
                           <button
                             type="button"
