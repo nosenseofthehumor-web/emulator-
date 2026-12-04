@@ -12,14 +12,22 @@
 param(
   [switch]$NoBrowser,
   [int]$Port = 7860,
-  [string]$Ram = "3072",
-  [string]$Cores = "4"
+  [string]$Ram = "",
+  [string]$Cores = ""
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 function Say($msg) { Write-Host $msg }
+
+# --------------------------------------------------------------- vm sizing ---
+# The screen is streamed by Android's *software* H.264 encoder, which runs on
+# the guest vCPUs. Four cores cannot encode 720x1600 at 60 fps, so frames get
+# dropped (which looks like stutter). Give the guest most of the host.
+$HostThreads = [Environment]::ProcessorCount
+if (-not $Cores) { $Cores = [string]([Math]::Min(8, [Math]::Max(4, $HostThreads - 2))) }
+if (-not $Ram) { $Ram = "4096" }
 function Fail($msg) {
   Write-Host ""
   Write-Host "ERROR: $msg" -ForegroundColor Red
@@ -233,8 +241,12 @@ if (Test-Path $configPath) {
   # A previous failed run may have written the AVD against a missing image path.
   # Wildcard match instead of a regex so no backslash escaping is involved.
   $wantLine = "image.sysdir.1=$($ImageRel.Replace('\', '/'))/"
-  $cfg = @(Get-Content $configPath | Where-Object { $_ -notlike 'image.sysdir.1=*' })
+  $cfg = @(Get-Content $configPath | Where-Object {
+    $_ -notlike 'image.sysdir.1=*' -and $_ -notlike 'hw.cpu.ncore=*' -and $_ -notlike 'hw.ramSize=*'
+  })
   $cfg += $wantLine
+  $cfg += "hw.cpu.ncore=$Cores"
+  $cfg += "hw.ramSize=$Ram"
   $cfg | Set-Content -Path $configPath -Encoding ASCII
 }
 if (-not (Test-Path $configPath)) {
