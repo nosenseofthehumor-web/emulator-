@@ -290,7 +290,7 @@ async function handleActionsLifecycle(pat, action, secretSeed, session = '') {
     : ['droidpocket-tunnel', 'droidpocket-tunnel-shared'];
   const repo = await resolveActionsRepo(pat);
   const runsRes = await fetch(
-    `${GH_API}/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=6`,
+    `${GH_API}/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=20`,
     { headers: ghHeaders(pat) }
   );
   if (runsRes.status === 403) {
