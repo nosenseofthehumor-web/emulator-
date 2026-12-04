@@ -214,6 +214,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     return saved ? Math.min(saved.rung, saved.ceiling) : AUTO_START_RUNG;
   });
   const governorRef = useRef<QualityGovernor | null>(null);
+  // Live copy of the latest stats: the motion test samples this faster than React
+  // re-renders, and a stale closure would report the wrong number.
+  const latestStatsRef = useRef<{ fps: number } | null>(null);
   // Finger moves since the last stats tick: lets the governor tell a busy screen
   // (judge fps) from an idle one (do not).
   const dragMovesRef = useRef(0);
@@ -375,6 +378,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               onError: (err) => fallBackToCapture(shortError(err)),
               onStats: (stats) => {
                 if (!cancelled) {
+                  latestStatsRef.current = { fps: stats.fps };
                   setStreamStats({
                     fps: stats.fps,
                     rx: stats.rx,
@@ -491,11 +495,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       rx: streamStats.rx,
       skipped: streamStats.skipped,
       lagMs: streamStats.lagMs,
-      // A finger on the glass, or video playing: both mean the screen is
-      // changing, which is the only time fps is evidence of anything. Without
-      // the packet-rate term a video watching session at 20 fps looks "idle"
-      // because nobody is dragging during it.
-      dragging: moves >= 6 || streamStats.rx >= 12,
+      // Only a drag: it forces the app to redraw, so the rate we see is the
+      // pipeline's. Video is excluded — a 25 fps stream reports 25 fps whether
+      // the pipeline can do 25 or 60, and treating that as evidence is what used
+      // to walk quality down to Eco during a perfectly healthy video.
+      dragging: moves >= 6,
       nowMs: performance.now(),
     });
     if (decision.action === 'hold') return;
@@ -579,7 +583,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       }
     }
     if (!fps) {
-      return 'unavailable (SurfaceFlinger --latency returned no frame timestamps; layer names usually contain spaces, which this transport cannot quote)';
+      return 'unavailable on this build (SurfaceFlinger --latency reports no frame timestamps); see motion: below';
     }
 
     const decoded = streamStats?.fps ?? 0;
@@ -674,6 +678,50 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [adb]);
 
   /**
+   * The pipeline's real ceiling, measured instead of inferred.
+   *
+   * The fps chip counts decoded frames, which for video is the *video's* frame
+   * rate — a 25 fps sports feed reports 25 fps whether the pipeline could do 25
+   * or 60. Swiping forces the app to redraw every frame, so the rate during a
+   * drag is the pipeline's own limit. This drives the screen for a few seconds
+   * and reports the peak, which is the number that decides whether a preset is
+   * "too slow" or the content simply is not moving faster.
+   */
+  const measureMotionFps = useCallback(async (): Promise<string> => {
+    if (!adb) return 'unavailable (no device)';
+    if (!isScrcpyMode) return 'unavailable (not a video stream)';
+    const w = frameSize?.w || 360;
+    const h = frameSize?.h || 800;
+    const x = Math.round(Math.min(w, h) / 2);
+    const short = Math.max(w, h);
+    const samples: number[] = [];
+    const startedAt = performance.now();
+    let upward = true;
+    try {
+      while (performance.now() - startedAt < 4500) {
+        const y1 = upward ? Math.round(short * 0.75) : Math.round(short * 0.25);
+        const y2 = upward ? Math.round(short * 0.25) : Math.round(short * 0.75);
+        await sendDeviceSwipe(adb, x, y1, x, y2, 140);
+        upward = !upward;
+        const fps = latestStatsRef.current?.fps ?? 0;
+        if (fps > 0) samples.push(fps);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } catch {
+      // Swipes are best effort; whatever we sampled still counts.
+    }
+    if (!samples.length) return 'unavailable (no fps samples during the motion test)';
+    const peak = Math.max(...samples);
+    const sorted = [...samples].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const limit =
+      peak >= 40
+        ? ' -> the pipeline can reach this; slower readings are the content, not the machine'
+        : ' -> this is the ceiling for this preset';
+    return `peak ${peak} fps / median ${median} fps while swiping${limit}`;
+  }, [adb, isScrcpyMode, frameSize?.h, frameSize?.w]);
+
+  /**
    * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
    * frames is either an unaccelerated guest (CPU emulated in software) or a
    * healthy guest hitting the software encoder's ceiling. A guest CPU
@@ -715,6 +763,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     //     encoder is the ceiling; moving H.264 to the runner host would help.
     const produced = await measureCompositorFps();
     lines.push(`produced: ${produced}`);
+    lines.push(`motion: ${await measureMotionFps()}`);
     lines.push(`cpu: ${await measureGuestCpu()}`);
     const hostStat = await fetchHostStat();
     lines.push(
@@ -763,7 +812,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu, measureMotionFps]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
