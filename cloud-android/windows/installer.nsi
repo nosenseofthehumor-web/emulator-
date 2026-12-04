@@ -1,4 +1,4 @@
-; DroidPocket for Windows — NSIS installer.
+; DroidPocket for Windows - NSIS installer.
 ; Build with:  makensis installer.nsi        (stage\ must contain the payload)
 ; Output:      DroidPocket-Setup.exe
 ;
@@ -10,17 +10,16 @@ Unicode true
 !include "MUI2.nsh"
 
 Name "DroidPocket"
-BrandingText "DroidPocket — Android 16 + Google Play"
+BrandingText "DroidPocket - Android 16 + Google Play"
 OutFile "DroidPocket-Setup.exe"
 InstallDir "$LOCALAPPDATA\DroidPocket"
 InstallDirRegKey HKCU "Software\DroidPocket" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
-SetAutoClose true
 
 !define MUI_WELCOMEPAGE_TITLE "DroidPocket for Windows"
-!define MUI_WELCOMEPAGE_TEXT "Android 16 with Google Play, streamed to your browser using your own GPU.$\r$\n$\r$\nInstalls to your user profile — no administrator rights needed.$\r$\n$\r$\nOn first launch it downloads the Play Store system image (~1.3 GB, one time) and checks that hardware virtualization is enabled."
+!define MUI_WELCOMEPAGE_TEXT "Android 16 with Google Play, streamed to your browser using your own GPU.$\r$\n$\r$\nInstalls to your user profile - no administrator rights needed.$\r$\n$\r$\nOn first launch it downloads the Play Store system image (~1.3 GB, one time) and checks that hardware virtualization is enabled."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start DroidPocket now"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchDroidPocket
@@ -39,6 +38,7 @@ Function LaunchDroidPocket
 FunctionEnd
 
 Section "DroidPocket" SEC_MAIN
+  SetAutoClose true
   SetOutPath "$INSTDIR"
   File /r "stage\*"
 
