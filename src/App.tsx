@@ -56,6 +56,7 @@ import {
   launchApp,
   listDeviceThirdPartyPackages,
   listLaunchableApps,
+  probeBridge,
   pushFileToDevice,
 } from './utils/webAdb';
 
@@ -472,17 +473,39 @@ export default function App() {
     } catch {
       // Ignore
     }
-    if (savedUrl || savedWake) {
-      void handleConnectWs(savedUrl);
-    } else {
+    const discover = async () => {
       // Probe if ALLOWED_ORIGIN passwordless lifecycle is configured on Vercel
-      void callCodespaceApi('status', '', cloudBackendModeRef.current)
-        .then((res) => {
-          if (res.data.ok) {
-            void handleConnectWs(res.data.defaultBridgeUrl || '');
-          }
-        })
-        .catch(() => {});
+      try {
+        const res = await callCodespaceApi('status', savedWake, cloudBackendModeRef.current);
+        if (res.data.ok && res.data.defaultBridgeUrl) {
+          void handleConnectWs(res.data.defaultBridgeUrl);
+          return true;
+        }
+      } catch {
+        // Ignore and fall through
+      }
+      return false;
+    };
+
+    if (savedUrl || savedWake) {
+      // A saved URL can be stale: the runner may have died, the Funnel host may
+      // have changed, or the bridge token may have rotated. Verify it first and
+      // only then trust it, so the page never hangs on a dead endpoint.
+      void (async () => {
+        const alive = savedUrl ? await probeBridge(savedUrl) : false;
+        if (alive) {
+          void handleConnectWs(savedUrl);
+          return;
+        }
+        const discovered = await discover();
+        if (!discovered) {
+          // Discovery has nothing either: try the saved URL anyway rather than
+          // leaving the user with a dead page (it may be a transient blip).
+          void handleConnectWs(savedUrl);
+        }
+      })();
+    } else {
+      void discover();
     }
   }, [handleConnectWs, navSection, runtimeMode]);
 

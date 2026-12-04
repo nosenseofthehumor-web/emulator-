@@ -774,3 +774,37 @@ export async function readDeviceGsfId(adb: Adb): Promise<string | null> {
   return match ? match[0] : null;
 }
 
+
+/**
+ * Cheap liveness check for a saved bridge URL. A stale URL (dead runner, rotated
+ * token, changed hostname) used to hang the page silently, so the caller can
+ * probe before trusting it and fall back to discovery.
+ */
+export function probeBridge(url: string, timeoutMs = 2500): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: number | undefined;
+    let socket: WebSocket | undefined;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer) window.clearTimeout(timer);
+      try {
+        socket?.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve(ok);
+    };
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      resolve(false);
+      return;
+    }
+    timer = window.setTimeout(() => done(false), timeoutMs);
+    socket.onopen = () => done(true);
+    socket.onerror = () => done(false);
+    socket.onclose = () => done(false);
+  });
+}
