@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { promises as fsp } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -268,6 +269,71 @@ if (autoStopEnabled && bootIdleStopSec > 0) {
   }, bootIdleStopSec * 1000);
 }
 
+/**
+ * Sample host CPU twice and attribute it to the processes that matter.
+ *
+ * The emulator is a KVM qemu process, so its CPU time includes both the guest's
+ * vCPUs and the SwiftShader threads doing every pixel on this machine. Read
+ * straight from /proc with no shell so it also works on the runner's minimal
+ * image.
+ */
+async function readCpuSnapshot() {
+  const stat = await fsp.readFile('/proc/stat', 'utf8');
+  const line = stat.split('\n').find((l) => l.startsWith('cpu ')) || '';
+  const f = line.trim().split(/\s+/).slice(1).map(Number);
+  const total = f.reduce((a, b) => a + (b || 0), 0);
+  const idle = (f[3] || 0) + (f[4] || 0);
+
+  const procs = {};
+  let entries = [];
+  try {
+    entries = await fsp.readdir('/proc');
+  } catch {
+    entries = [];
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    let cmd = '';
+    try {
+      cmd = await fsp.readFile(`/proc/${entry}/cmdline`, 'utf8');
+    } catch {
+      continue;
+    }
+    if (!/qemu-system|emulator|swiftshader|node/i.test(cmd)) continue;
+    const argv0 = cmd.split('\0')[0] || entry;
+    const name = argv0.split('/').pop() || entry;
+    try {
+      const st = await fsp.readFile(`/proc/${entry}/stat`, 'utf8');
+      const close = st.lastIndexOf(')');
+      if (close < 0) continue;
+      const fields = st.slice(close + 1).trim().split(/\s+/).map(Number);
+      const ticks = (fields[11] || 0) + (fields[12] || 0);
+      procs[name] = (procs[name] || 0) + ticks;
+    } catch {
+      continue;
+    }
+  }
+  return { total, idle, procs };
+}
+
+async function hostCpuSnapshot() {
+  const a = await readCpuSnapshot();
+  const startedAt = Date.now();
+  await new Promise((r) => setTimeout(r, 800));
+  const b = await readCpuSnapshot();
+  const secs = (Date.now() - startedAt) / 1000;
+  const dTotal = b.total - a.total;
+  if (dTotal <= 0 || secs <= 0) throw new Error('no CPU jiffies elapsed');
+  const cpus = Math.max(1, Math.round(dTotal / secs / 100));
+  const busyPct = Math.round((100 * (dTotal - (b.idle - a.idle))) / dTotal);
+  const procs = Object.keys(b.procs)
+    .map((name) => ({ name, vcpu: Number((((b.procs[name] || 0) - (a.procs[name] || 0)) / secs / 100).toFixed(1)) }))
+    .filter((p) => p.vcpu > 0.05)
+    .sort((x, y) => y.vcpu - x.vcpu)
+    .slice(0, 4);
+  return { cpus, busyPct, load: os.loadavg().map((n) => Number(n.toFixed(2))), procs };
+}
+
 const server = http.createServer((req, res) => {
   const allowOrigin = corsOriginHeader(req);
   const commonHeaders = {
@@ -311,6 +377,25 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(404, { ...commonHeaders, 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: false }));
+    return;
+  }
+
+  // Host-side CPU. This is the half of the machine the guest cannot see: with
+  // `-gpu swiftshader_indirect`, GL rasterisation runs in the emulator process
+  // on the runner, not inside Android. Without this, "guest CPU is 38% idle"
+  // looks like proof that compute is not the wall when it may be pegged on the
+  // host side.
+  if (pathname === '/hoststat' && req.method === 'GET') {
+    void (async () => {
+      try {
+        const stat = await hostCpuSnapshot();
+        res.writeHead(200, { ...commonHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, ...stat }));
+      } catch (err) {
+        res.writeHead(500, { ...commonHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    })();
     return;
   }
 
