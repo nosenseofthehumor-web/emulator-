@@ -67,7 +67,9 @@ async function digest(code: string): Promise<string> {
 function bindDeviceTo(verifier: string): void {
   try {
     const previous = localStorage.getItem(OWNER_KEY) || '';
-    if (previous && previous !== verifier) {
+    // No recorded owner means the saved URL predates this feature: it belongs to
+    // an unknown code, so it must not be inherited by this one.
+    if (previous !== verifier) {
       for (const key of SESSION_OWNED_KEYS) localStorage.removeItem(key);
     }
     localStorage.setItem(OWNER_KEY, verifier);
