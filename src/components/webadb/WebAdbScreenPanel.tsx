@@ -13,6 +13,7 @@ import {
   Circle,
   Cloud,
   Copy,
+  Sparkles,
   FolderOpen,
   HardDriveUpload,
   Keyboard,
@@ -46,6 +47,7 @@ import {
   startScrcpySession,
 } from '../../utils/scrcpyStream';
 import { runAdbShell } from '../../utils/webAdb';
+import { SharpenOverlay } from './SharpenOverlay';
 import { AppLauncher } from './AppLauncher';
 import {
   type ConnectedDeviceInfo,
@@ -196,6 +198,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [doctorReport, setDoctorReport] = useState('');
   const [doctorBusy, setDoctorBusy] = useState(false);
   const [doctorCopied, setDoctorCopied] = useState(false);
+  const [sharpenEnabled, setSharpenEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('droidpocket_sharpen') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [ripple, setRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -949,6 +958,35 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 {/^(127\.0\.0\.1|localhost)/.test(bridgeHost()) ? 'local' : 'cloud'}
               </span>
             )}
+            {isScrcpyMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSharpenEnabled((on) => {
+                    const next = !on;
+                    try {
+                      localStorage.setItem('droidpocket_sharpen', next ? '1' : '0');
+                    } catch {
+                      // Ignore storage errors
+                    }
+                    return next;
+                  });
+                }}
+                title={
+                  sharpenEnabled
+                    ? 'Browser sharpening is ON (upscale with unsharp mask). Click to compare.'
+                    : 'Browser sharpening is OFF (plain bilinear upscale). Click to sharpen.'
+                }
+                aria-label="Toggle browser sharpening"
+                className={`p-1.5 rounded-lg border ${
+                  sharpenEnabled
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1471,6 +1509,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   }}
                   className="w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none outline-none"
                 />
+                <SharpenOverlay source={canvasRef} enabled={sharpenEnabled && isScrcpyMode} />
                 {doctorOpen && (
                   <div
                     className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
