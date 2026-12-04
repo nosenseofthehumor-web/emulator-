@@ -331,6 +331,14 @@ EOF
       -memory "$EMU_RAM" \
       -cores "$EMU_CORES" \
       -accel on \
+      -prop ro.product.model="Pixel 7" \
+      -prop ro.product.device=panther \
+      -prop ro.product.name=panther \
+      -prop ro.product.brand=google \
+      -prop ro.product.manufacturer=Google \
+      -prop ro.build.product=panther \
+      -prop ro.hardware=panther \
+      -prop ro.build.fingerprint="google/panther/panther:16/BE2A.250530.026.D1/13818094:user/release-keys" \
       </dev/null >> "$EMU_LOG" 2>&1 &
     EMU_PID=$!
   }
