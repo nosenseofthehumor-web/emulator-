@@ -453,8 +453,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       rx: streamStats.rx,
       skipped: streamStats.skipped,
       lagMs: streamStats.lagMs,
-      // A few distinct moves in the last second = a finger on the glass.
-      dragging: moves >= 6,
+      // A finger on the glass, or video playing: both mean the screen is
+      // changing, which is the only time fps is evidence of anything. Without
+      // the packet-rate term a video watching session at 20 fps looks "idle"
+      // because nobody is dragging during it.
+      dragging: moves >= 6 || streamStats.rx >= 12,
       nowMs: performance.now(),
     });
     if (decision.action === 'hold') return;
@@ -533,7 +536,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         if (fps) break;
       }
     }
-    if (!fps) return 'unavailable (SurfaceFlinger --latency returned no frame timestamps)';
+    if (!fps) {
+      return 'unavailable (SurfaceFlinger --latency returned no frame timestamps; layer names usually contain spaces, which this transport cannot quote)';
+    }
 
     const decoded = streamStats?.fps ?? 0;
     const verdict =
@@ -559,53 +564,54 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
    */
   const measureGuestCpu = useCallback(async (): Promise<string> => {
     if (!adb) return 'unavailable (no device)';
-    // One shell round-trip per snapshot: total jiffies, then per-process jiffies.
-    const snapshot = [
-      `echo "T $(sed -n '1p' /proc/stat)"`,
-      'for n in surfaceflinger media.swcodec system_server; do',
-      `p=$(pidof $n | awk '{print $1}');`,
-      `[ -n "$p" ] && echo "P $n $(awk '{print $14, $15}' /proc/$p/stat)"`,
-      'done',
-    ].join('; ');
-    const read = async () => {
+    const sh = async (cmd: string, timeoutMs = 6000) => {
       try {
         return await Promise.race([
-          runAdbShell(adb, snapshot),
-          new Promise<string>((resolve) => setTimeout(() => resolve(''), 6000)),
+          runAdbShell(adb, cmd),
+          new Promise<string>((resolve) => setTimeout(() => resolve(''), timeoutMs)),
         ]);
       } catch {
         return '';
       }
     };
-    const parse = (raw: string) => {
-      let total = 0;
-      let idle = 0;
-      const procs: Record<string, number> = {};
-      for (const line of raw.split(/\r?\n/)) {
-        const t = line.trim();
-        if (t.startsWith('T cpu ')) {
-          const f = t.split(/\s+/).slice(2).map(Number);
-          if (f.length >= 4) {
-            total = f.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
-            idle = (f[3] || 0) + (f[4] || 0); // idle + iowait
-          }
-        } else if (t.startsWith('P ')) {
-          const [, name, u, st] = t.split(/\s+/);
-          procs[name] = (Number(u) || 0) + (Number(st) || 0);
-        }
-      }
-      return { total, idle, procs };
+
+    // Plain commands only — no pipes, no $(...), no quotes. `runAdbShell` may go
+    // through the no-shell subprocess protocol, where a command string is split
+    // on whitespace and never sees a shell, so anything clever silently returns
+    // the literal text. All arithmetic happens here instead.
+    const jiffies = (stat: string): number => {
+      const close = stat.lastIndexOf(')');
+      if (close < 0) return 0;
+      const f = stat.slice(close + 1).trim().split(/\s+/).map(Number);
+      // After "pid (comm)" the next field is state, so utime/stime are 11/12.
+      return (f[11] || 0) + (f[12] || 0);
     };
 
-    const a = parse(await read());
-    if (!a.total) return 'unavailable (could not read /proc/stat)';
+    const snapshot = async () => {
+      const stat = await sh('cat /proc/stat');
+      const cpuLine = stat.split(/\r?\n/).find((l) => l.startsWith('cpu ')) || '';
+      const fields = cpuLine.trim().split(/\s+/).slice(1).map(Number);
+      const total = fields.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+      const idle = (fields[3] || 0) + (fields[4] || 0);
+      const procs: Record<string, number> = {};
+      for (const name of ['media.swcodec', 'surfaceflinger', 'system_server']) {
+        const pid = (await sh(`pidof ${name}`)).trim().split(/\s+/)[0];
+        if (!/^\d+$/.test(pid)) continue;
+        procs[name] = jiffies(await sh(`cat /proc/${pid}/stat`));
+      }
+      return { total, idle, procs, raw: cpuLine.slice(0, 80) };
+    };
+
+    const a = await snapshot();
+    if (!a.total) return `unavailable (no /proc/stat: ${a.raw || 'empty'})`;
     const startedAt = performance.now();
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    const b = parse(await read());
+    const b = await snapshot();
     const secs = (performance.now() - startedAt) / 1000;
     const dTotal = b.total - a.total;
     if (dTotal <= 0 || secs <= 0) return 'unavailable (no CPU jiffies elapsed)';
 
+    // USER_HZ is 100 on Android, and /proc/stat's total already sums every CPU.
     const cpus = Math.max(1, Math.round(dTotal / secs / 100));
     const busyPct = Math.round((100 * (dTotal - (b.idle - a.idle))) / dTotal);
     const parts: string[] = [];
@@ -614,7 +620,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (d > 0) parts.push(`${name} ${(d / secs / 100).toFixed(1)} vCPU`);
     }
     const head = `busy ${busyPct}% of ${cpus} vCPU`;
-    return parts.length ? `${head} · ${parts.join(' · ')}` : `${head} · no codec/compositor samples`;
+    if (!parts.length) {
+      return `${head} · neither codec nor compositor sampled (guest may be idle)`;
+    }
+    const verdict =
+      (b.procs['media.swcodec'] ?? 0) - (a.procs['media.swcodec'] ?? 0) >
+      (b.procs['surfaceflinger'] ?? 0) - (a.procs['surfaceflinger'] ?? 0)
+        ? ' -> the H.264 encoder is costing more than the compositor'
+        : ' -> the compositor is costing more than the encoder';
+    return `${head} · ${parts.join(' · ')}${verdict}`;
   }, [adb]);
 
   /**
