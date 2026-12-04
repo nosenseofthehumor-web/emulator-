@@ -307,6 +307,11 @@ export function isCrispMode(mode: string): mode is CrispMode {
   return mode in CRISP_PANELS;
 }
 
+/** Longest side the encoder is asked for by this preset; 0 means native. */
+export function presetMaxSize(preset: ScrcpyPreset): number {
+  return PRESETS[preset].maxSize;
+}
+
 /**
  * The Auto ladder, cheapest to most expensive, each rung strictly more pixels
  * per frame than the one below it.
@@ -342,7 +347,11 @@ export interface AutoRung {
  * resampled.
  */
 export const AUTO_LADDER: AutoRung[] = [
-  { preset: 'eco', label: 'Eco · 640' },
+  // No Eco rung. Measured on the cloud runner: 0.18 MP (Eco) delivered 23-28 fps
+  // and 0.29 MP (this rung) delivered 24-28 fps. Thirty per cent fewer pixels
+  // bought nothing measurable while costing a third of the sharpness, so the
+  // bottom of the ladder is already 1:1 with the panel. Downshifting for frame
+  // rate on this hardware is a trade with no winning side.
   { preset: 'crisp', label: 'Crisp · 360x800 (1:1)', panel: CRISP_PANELS['scrcpy-crisp'] },
   { preset: 'crisp', label: 'Crisp M · 432x960 (1:1)', panel: CRISP_PANELS['scrcpy-crisp-m'] },
 ];
@@ -363,8 +372,9 @@ export function autoLadder(emulator: boolean): AutoRung[] {
   return emulator ? AUTO_LADDER : AUTO_LADDER_CAPPED;
 }
 
-/** Start at 1:1 360x800: the sharpest rung measured at the frame-rate ceiling. */
-export const AUTO_START_RUNG = 1;
+// Start at the bottom rung, which is 1:1 with the panel: the sharpest thing the
+// runner has been measured to sustain. Higher rungs are earned.
+export const AUTO_START_RUNG = 0;
 
 /** Below this, a stream reads as a slideshow. Also the governor's floor. */
 export const MIN_SMOOTH_FPS = 25;

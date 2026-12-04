@@ -15,7 +15,10 @@
  *  3. drag fps     - fps while a finger is dragging, which forces a redraw and
  *                    so probes the pipeline rather than the content. Video
  *                    playback is excluded on purpose: its frame rate is the
- *                    video's, not ours.
+ *                    video's, not ours. Only a *collapse* counts here (see
+ *                    HARD_FPS_COLLAPSE): on the cloud runner the pipeline tops
+ *                    out near 28 fps whatever the resolution, so a marginal
+ *                    reading is the machine's ceiling, not a reason to blur.
  *
  * It moves one rung at a time, waits for a new session to settle, and remembers
  * a ceiling so a rung that already failed is not re-probed every few seconds.
@@ -65,8 +68,16 @@ const MIN_HOLD_BEFORE_UP_MS = 20_000;
 const DISTRESS_SAMPLES_TO_DROP = 2;
 const HEALTHY_DRAG_SAMPLES_TO_RISE = 4;
 const CEILING_RELAX_MS = 5 * 60_000;
-/** Absolute floor: below this while dragging it is a slideshow, not a style. */
-const HARD_FPS_FLOOR = 20;
+/**
+ * Frame rate low enough that the *shape* of the picture is the user's problem,
+ * not its detail. Below this the pipeline is genuinely collapsing and a cheaper
+ * rung is worth trying; between this and the smoothness floor the stream is
+ * merely as fast as this hardware goes, and shrinking the video does not make it
+ * faster. Measured on the cloud runner: 0.18 MP and 0.29 MP both landed within
+ * noise of 26 fps, so trading a third of the sharpness for ~1 fps was a loss
+ * every time it was taken.
+ */
+const HARD_FPS_COLLAPSE = 15;
 
 export class QualityGovernor {
   rung: number;
@@ -123,7 +134,7 @@ export class QualityGovernor {
     // smoothness floor (minus a small tolerance), not the preset's target.
     const dragStarved =
       s.dragging &&
-      s.fps < Math.max(HARD_FPS_FLOOR, this.target - 3) &&
+      s.fps < HARD_FPS_COLLAPSE &&
       s.rx <= Math.max(1, s.fps) * 1.3;
 
     let reason = '';

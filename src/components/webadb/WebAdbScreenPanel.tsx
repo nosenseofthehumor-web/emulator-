@@ -47,6 +47,7 @@ import {
   fetchHostStat,
   isScrcpyWebCodecsSupported,
   presetForMode,
+  presetMaxSize,
   targetFpsForMode,
   preferredStreamMode,
   rememberStreamMode,
@@ -217,6 +218,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   // Live copy of the latest stats: the motion test samples this faster than React
   // re-renders, and a stale closure would report the wrong number.
   const latestStatsRef = useRef<{ fps: number } | null>(null);
+  // True while the doctor is driving the screen itself. Its injected swipes look
+  // exactly like a user drag, and feeding them to the governor meant that
+  // pressing "Doctor" could cost a rung of sharpness.
+  const probingRef = useRef(false);
   // Finger moves since the last stats tick: lets the governor tell a busy screen
   // (judge fps) from an idle one (do not).
   const dragMovesRef = useRef(0);
@@ -490,6 +495,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (!gov || !streamStats || !isScrcpyMode) return;
     const moves = dragMovesRef.current;
     dragMovesRef.current = 0;
+    // A probe is not evidence about the user's experience (see probingRef).
+    if (probingRef.current) return;
     const decision = gov.sample({
       fps: streamStats.fps,
       rx: streamStats.rx,
@@ -697,6 +704,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const samples: number[] = [];
     const startedAt = performance.now();
     let upward = true;
+    probingRef.current = true;
     try {
       while (performance.now() - startedAt < 4500) {
         const y1 = upward ? Math.round(short * 0.75) : Math.round(short * 0.25);
@@ -709,6 +717,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       }
     } catch {
       // Swipes are best effort; whatever we sampled still counts.
+    } finally {
+      probingRef.current = false;
+      // The probe generated drags the governor was told to ignore; hand it a
+      // clean slate so those moves cannot leak into the next real sample.
+      dragMovesRef.current = 0;
+      governorRef.current?.restart(governorRef.current.rung, performance.now());
     }
     if (!samples.length) return 'unavailable (no fps samples during the motion test)';
     const peak = Math.max(...samples);
@@ -764,6 +778,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const produced = await measureCompositorFps();
     lines.push(`produced: ${produced}`);
     lines.push(`motion: ${await measureMotionFps()}`);
+    const asked = presetMaxSize(presetForMode(streamMode, autoRung, ladder));
+    if (asked > 0 && (streamStats?.w ?? 0) > 0) {
+      const delivered = Math.max(streamStats?.w ?? 0, streamStats?.h ?? 0);
+      if (delivered > asked + 8) {
+        lines.push(
+          `note: asked the encoder for max ${asked}px but it is delivering ${delivered}px — max_size is not being honoured after a rotation`
+        );
+      }
+    }
     lines.push(`cpu: ${await measureGuestCpu()}`);
     const hostStat = await fetchHostStat();
     lines.push(
