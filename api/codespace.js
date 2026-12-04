@@ -47,6 +47,21 @@ function deriveKeyPairFromSecret(secret) {
   return { priv, pubHex };
 }
 
+/**
+ * Stable per-user session id. Derived server-side from the user's code so the
+ * code itself never appears in run names, artifact names, tunnels or logs.
+ * Codes are never stored anywhere: knowing the code is what selects the session.
+ */
+function sessionIdFromCode(code, seed) {
+  const value = String(code || '').trim();
+  if (!value) return '';
+  return crypto
+    .createHash('sha256')
+    .update(`droidpocket-session-v1:${seed}:${value}`)
+    .digest('hex')
+    .slice(0, 10);
+}
+
 function decryptTunnelBox(secret, box) {
   if (!box || !box.encrypted) return box?.baseUrl || '';
   const { priv } = deriveKeyPairFromSecret(secret);
@@ -202,7 +217,13 @@ async function readRunProgress(pat, repo, runId) {
   return value;
 }
 
-async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
+async function readRunTunnelUrl(
+  pat,
+  repo,
+  runId,
+  secretSeed,
+  artifactNames = ['droidpocket-tunnel']
+) {
   // Fast path (~80ms pure GitHub JSON API): read X25519-encrypted check-run annotation
   try {
     const jobsRes = await fetch(`${GH_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=5`, {
@@ -239,7 +260,7 @@ async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
   if (!r.ok) return '';
   const data = await r.json().catch(() => ({}));
   const artifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
-  const tunnelArt = artifacts.find((a) => a.name === 'droidpocket-tunnel' && !a.expired);
+  const tunnelArt = artifacts.find((a) => artifactNames.includes(a.name) && !a.expired);
   if (!tunnelArt?.archive_download_url) return '';
 
   let zipRes = await fetch(tunnelArt.archive_download_url, {
@@ -261,7 +282,12 @@ async function readRunTunnelUrl(pat, repo, runId, secretSeed) {
   }
 }
 
-async function handleActionsLifecycle(pat, action, secretSeed) {
+async function handleActionsLifecycle(pat, action, secretSeed, session = '') {
+  // Each user's runner carries their session id in its run name, which is the
+  // whole "database": no user can see, join or cancel another user's runner.
+  const tunnelNames = session
+    ? [`droidpocket-tunnel-${session}`]
+    : ['droidpocket-tunnel', 'droidpocket-tunnel-shared'];
   const repo = await resolveActionsRepo(pat);
   const runsRes = await fetch(
     `${GH_API}/repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=6`,
@@ -284,7 +310,10 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
   }
 
   const runsData = await runsRes.json().catch(() => ({}));
-  const runs = Array.isArray(runsData.workflow_runs) ? runsData.workflow_runs : [];
+  const allRuns = Array.isArray(runsData.workflow_runs) ? runsData.workflow_runs : [];
+  const runs = session
+    ? allRuns.filter((r) => String(r.display_title || '').includes(session))
+    : allRuns;
   const activeRun = runs.find(
     (r) => r.status === 'in_progress' || r.status === 'queued' || r.status === 'waiting'
   );
@@ -309,7 +338,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
 
     const tunnelUrl =
       activeRun.status === 'in_progress'
-        ? await readRunTunnelUrl(pat, repo, activeRun.id, secretSeed)
+        ? await readRunTunnelUrl(pat, repo, activeRun.id, secretSeed, tunnelNames)
         : '';
     const state = tunnelUrl
       ? 'Available'
@@ -328,6 +357,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
         backend: 'actions',
         action: 'status',
         state,
+        session,
         ...(progress ? { progress } : {}),
         runId: activeRun.id,
         codespaceName: `${repo}#${activeRun.run_number || activeRun.id}`,
@@ -381,6 +411,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
           inputs: {
             pub_key: pubHex,
             idle_stop_sec: defaultWarmSec,
+            session,
           },
         }),
       }
@@ -394,6 +425,7 @@ async function handleActionsLifecycle(pat, action, secretSeed) {
           backend: 'actions',
           action: 'start',
           state: 'Starting',
+          session,
           codespaceName: `${repo} (Actions)`,
           defaultBridgeUrl: '',
           message: `Dispatched free 4-core Android 16 + Google Play runner on ${repo} (${ref}).`,
@@ -777,6 +809,23 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
   }
 
   const secretSeed = (WAKE_SECRET || allowedOrigin || GITHUB_PAT).trim();
+  // The user's code picks their session; it is hashed with the server seed so a
+  // session id cannot be forged from a code without this deployment's secrets.
+  const providedCode = String(
+    query.code || req.headers?.['x-session-code'] || body.code || ''
+  ).trim();
+  // A session id may also arrive directly (stop webhook handed to the runner by
+  // the browser): it is a hash, so it reveals nothing about the code. Validated
+  // to hex so it can only ever be used as an exact run-name match.
+  const providedSessionId = String(query.session || body.session || '')
+    .trim()
+    .toLowerCase();
+  const session =
+    sessionIdFromCode(providedCode, secretSeed) ||
+    (/^[0-9a-f]{10}$/.test(providedSessionId) ? providedSessionId : '');
+  // Per-session tunnel encryption: one session's published URL cannot be
+  // decrypted with another session's key material.
+  const sessionSeed = session ? `${secretSeed}:${session}` : secretSeed;
   const stopSig = crypto
     .createHmac('sha256', secretSeed)
     .update('droidpocket-stop-v1')
@@ -833,7 +882,7 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
 
   try {
     if (requestedBackend === 'actions') {
-      const out = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
+      const out = await handleActionsLifecycle(GITHUB_PAT, action, sessionSeed, session);
       respond(out.status, attachStopToken(out.payload));
       return;
     }
@@ -864,7 +913,7 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
         return;
       }
       try {
-        const actOut = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
+        const actOut = await handleActionsLifecycle(GITHUB_PAT, action, sessionSeed, session);
         if (actOut.status < 400) {
           respond(actOut.status, attachStopToken(actOut.payload));
           return;
@@ -876,7 +925,7 @@ export async function runCodespaceLifecycle(req, res, forcedAction) {
       return;
     }
 
-    const out = await handleActionsLifecycle(GITHUB_PAT, action, secretSeed);
+    const out = await handleActionsLifecycle(GITHUB_PAT, action, sessionSeed, session);
     respond(out.status, attachStopToken(out.payload));
   } catch (err) {
     respond(500, {

@@ -1,7 +1,9 @@
+import { getActiveCode } from './sessionCode';
 export type AutoStopPolicy = 'warm' | 'smart' | 'instant' | 'manual';
 export type CloudBackendMode = 'auto' | 'actions' | 'codespaces';
 
 export interface CodespaceStatusPayload {
+  session?: string;
   ok: boolean;
   configured?: boolean;
   requiresKey?: boolean;
@@ -80,6 +82,26 @@ export function saveAutoStopPolicy(policy: AutoStopPolicy): void {
   }
 }
 
+const SESSION_ID_KEY = 'droidpocket_session_id_v1';
+
+/** Session id returned by the API (a hash of the code) — safe to keep around. */
+export function getSavedSessionId(): string {
+  try {
+    return (localStorage.getItem(SESSION_ID_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveSessionId(id: string): void {
+  if (!id) return;
+  try {
+    localStorage.setItem(SESSION_ID_KEY, id);
+  } catch {
+    // Ignore
+  }
+}
+
 function lifecycleUrl(
   action: 'status' | 'start' | 'stop',
   wakeKey: string,
@@ -90,6 +112,11 @@ function lifecycleUrl(
   if (trimmed) params.set('key', trimmed);
   const stopTok = getSavedStopToken();
   if (action === 'stop' && stopTok) params.set('stop_sig', stopTok);
+  // The code itself travels in an X-Session-Code header (never the URL, which
+  // ends up in server logs). Only the *session id* — a hash it cannot be
+  // reversed from — is passed here, and only so a stop can target one runner.
+  const sessionId = getSavedSessionId();
+  if (sessionId && (action === 'stop' || action === 'status')) params.set('session', sessionId);
   return `/api/codespace?${params.toString()}`;
 }
 
@@ -118,6 +145,7 @@ export async function callCodespaceApi(
     headers: {
       Accept: 'application/json',
       ...(wakeKey.trim() ? { 'X-Wake-Key': wakeKey.trim() } : {}),
+      ...(getActiveCode() ? { 'X-Session-Code': getActiveCode() } : {}),
     },
     cache: 'no-store',
   });
@@ -135,6 +163,7 @@ export async function callCodespaceApi(
     }
   }
   if (data.stopToken) saveStopToken(data.stopToken);
+  if (data.session) saveSessionId(data.session);
   return { httpStatus: res.status, data };
 }
 
@@ -149,6 +178,8 @@ export function sendCodespaceStopBeacon(
     key: wakeKey.trim(),
     stop_sig: getSavedStopToken(),
     backend,
+    session: getSavedSessionId(),
+    code: getActiveCode(),
   });
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {

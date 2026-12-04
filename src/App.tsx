@@ -3,6 +3,8 @@ import type { Adb } from '@yume-chan/adb';
 import { Moon, PackagePlus, Sun, Usb, X } from 'lucide-react';
 import { AndroidDeviceFrame } from './components/android/AndroidDeviceFrame';
 import { WebAdbScreenPanel } from './components/webadb/WebAdbScreenPanel';
+import { SessionCodeGate } from './components/SessionCodeGate';
+import { getActiveCode, setActiveCode } from './utils/sessionCode';
 import { WebAdbWorkbench } from './components/webadb/WebAdbWorkbench';
 import { AppLibraryView } from './components/workbench/AppLibraryView';
 import { MemoryInspector } from './components/workbench/MemoryInspector';
@@ -108,6 +110,7 @@ export default function App() {
   const [autoStopPolicy, setAutoStopPolicy] = useState<AutoStopPolicy>(loadAutoStopPolicy);
   const [cloudBackendMode, setCloudBackendMode] = useState<CloudBackendMode>(loadCloudBackendMode);
   const [adbRefreshTick, setAdbRefreshTick] = useState(0);
+  const [unlocked, setUnlocked] = useState(() => Boolean(getActiveCode()));
   const [wholeScreen, setWholeScreen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -461,6 +464,8 @@ export default function App() {
 
   // Auto-start when opening the Vercel website
   useEffect(() => {
+    // Nothing starts before the user proves they own a session code.
+    if (!unlocked) return;
     if (autoConnectRanRef.current) return;
     autoConnectRanRef.current = true;
     if (runtimeMode !== 'webadb' || navSection !== 'emulator') return;
@@ -507,7 +512,7 @@ export default function App() {
     } else {
       void discover();
     }
-  }, [handleConnectWs, navSection, runtimeMode]);
+  }, [handleConnectWs, navSection, runtimeMode, unlocked]);
 
   // Auto-stop when closing the last DroidPocket website tab
   useEffect(() => {
@@ -892,6 +897,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {!unlocked && (
+        <SessionCodeGate
+          onUnlocked={(code) => {
+            setActiveCode(code);
+            setUnlocked(true);
+          }}
+        />
+      )}
       <input
         ref={fileInputRef}
         type="file"
