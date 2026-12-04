@@ -1,5 +1,9 @@
 name: DroidPocket Cloud Android 16
 
+# The session id in the run name is how /api/codespace finds "your" runner
+# without a database: display_title is matched against the session hash.
+run-name: DroidPocket ${{ inputs.session || 'shared' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +15,10 @@ on:
         description: "Warm-standby seconds after closing website before auto-stopping"
         required: false
         default: "1800"
+      session:
+        description: "Per-user session id derived from the user's code (empty = shared)"
+        required: false
+        default: ""
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -19,7 +27,9 @@ env:
   EMU_RAM: "3584"
 
 concurrency:
-  group: droidpocket-cloud-android
+  # Keyed by session so different users get their own runner instead of queueing
+  # behind each other. Same user re-opening still reuses/cancels correctly.
+  group: droidpocket-${{ inputs.session || 'shared' }}
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +43,7 @@ jobs:
       # trycloudflare subdomain. Accepts either secret name.
       TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY || secrets.TS_AUTHKEY }}
       TS_HOSTNAME: ${{ vars.TS_HOSTNAME || 'droidpocket' }}
+      DP_SESSION: ${{ inputs.session }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,8 +67,12 @@ jobs:
             sudo tailscale status >/dev/null 2>&1 && break
             sleep 1
           done
+          # One node name per session: droidpocket / droidpocket-<session>.
+          # Session ids are hex, so this is always a valid DNS label.
+          TS_NODE="${TS_HOSTNAME}${DP_SESSION:+-$DP_SESSION}"
+          echo "TS_NODE=${TS_NODE}" >> "$GITHUB_ENV"
           sudo timeout 90 tailscale up --authkey="${TAILSCALE_AUTHKEY}" \
-            --hostname="${TS_HOSTNAME}" --accept-dns=false || true
+            --hostname="${TS_NODE}" --accept-dns=false || true
           sudo timeout 120 tailscale funnel --bg 7860 \
             || echo "::warning title=droidpocket-ts::Funnel failed - enable HTTPS certificates and Funnel for this node in the Tailscale admin console"
           # Only trust the name once the node is actually connected, otherwise a
@@ -66,8 +81,8 @@ jobs:
           if [ -n "$TS_DNS" ]; then
             echo "TS_DNS=$TS_DNS" >> "$GITHUB_ENV"
             echo "Permanent bridge host: https://${TS_DNS}/"
-            if [ "$TS_DNS" != "${TS_HOSTNAME}" ]; then
-              echo "::warning title=droidpocket-ts::Node registered as '${TS_DNS}' instead of '${TS_HOSTNAME}' (stale node with that name still exists). Delete it in the Tailscale admin console, and make the auth key ephemeral + reusable so the name is released after every run."
+            if [ "$TS_DNS" != "${TS_NODE}" ]; then
+              echo "::warning title=droidpocket-ts::Node registered as '${TS_DNS}' instead of '${TS_NODE}' (stale node with that name still exists). Delete it in the Tailscale admin console, and make the auth key ephemeral + reusable so the name is released after every run."
             fi
           else
             echo "::warning title=droidpocket-ts::Could not read the tailnet DNS name; falling back to cloudflared."
@@ -141,7 +156,7 @@ jobs:
       - name: Publish encrypted tunnel endpoint for Vercel auto-connect
         uses: actions/upload-artifact@v4
         with:
-          name: droidpocket-tunnel
+          name: droidpocket-tunnel-${{ inputs.session || 'shared' }}
           path: /tmp/droidpocket-artifact/tunnel.json
           retention-days: 1
           if-no-files-found: error
