@@ -767,6 +767,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
     const lines: string[] = [];
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
+    // Device identity the Play Store filters on. If an app says "not compatible",
+    // these are the properties it is judging: model, fingerprint, ABI list, and
+    // whether the device presents as an emulator.
+    lines.push(
+      await probe(
+        'device',
+        'getprop ro.product.model; getprop ro.product.device; getprop ro.product.cpu.abilist; getprop ro.build.fingerprint; getprop ro.build.version.sdk'
+      )
+    );
     lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
     // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
     // which makes dumpsys report "Failed to write ... Broken pipe" onto stderr
