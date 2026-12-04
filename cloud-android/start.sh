@@ -421,6 +421,33 @@ EOF
     echo "  Android ${ANDROID_VERSION} READY! Applying zero-lag performance tuning..."
     apply_fast_android_settings "$ADB_BIN" "$SERIAL"
     apply_runtime_tuning "$ADB_BIN" "$SERIAL"
+
+    # Spoof device identity so the Play Store stops filtering apps as
+    # emulator-incompatible. The -prop flags are overridden by build.prop, so
+    # edit build.prop directly and reboot. Best-effort: if root/remount fails
+    # (user build), the emulator still boots with the original identity.
+    echo "  Spoofing Pixel 7 device identity in build.prop..."
+    "$ADB_BIN" -s "$SERIAL" root >/dev/null 2>&1 || true
+    sleep 2
+    "$ADB_BIN" -s "$SERIAL" remount >/dev/null 2>&1 || true
+    if "$ADB_BIN" -s "$SERIAL" shell "test -w /system/build.prop" >/dev/null 2>&1; then
+      "$ADB_BIN" -s "$SERIAL" shell "sed -i 's/^ro.product.model=.*/ro.product.model=Pixel 7/' /system/build.prop" >/dev/null 2>&1 || true
+      "$ADB_BIN" -s "$SERIAL" shell "sed -i 's/^ro.product.device=.*/ro.product.device=panther/' /system/build.prop" >/dev/null 2>&1 || true
+      "$ADB_BIN" -s "$SERIAL" shell "sed -i 's/^ro.product.name=.*/ro.product.name=panther/' /system/build.prop" >/dev/null 2>&1 || true
+      "$ADB_BIN" -s "$SERIAL" shell "sed -i 's|^ro.build.fingerprint=.*|ro.build.fingerprint=google/panther/panther:16/BE2A.250530.026.D1/13818094:user/release-keys|' /system/build.prop" >/dev/null 2>&1 || true
+      echo "  build.prop updated; rebooting to apply..."
+      "$ADB_BIN" -s "$SERIAL" reboot >/dev/null 2>&1 || true
+      # Wait for reboot.
+      for _ in $(seq 1 60); do
+        "$ADB_BIN" -s "$SERIAL" wait-for-device >/dev/null 2>&1 || true
+        BOOT=$(timeout 3 "$ADB_BIN" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ' || true)
+        [ "$BOOT" = "1" ] && break
+        sleep 2
+      done
+      echo "  Rebooted with Pixel 7 identity."
+    else
+      echo "  build.prop not writable (root/remount failed); skipping identity spoof."
+    fi
   else
     echo "  Android ${ANDROID_VERSION} snapshot restored in seconds!"
     echo "  Applying 720x1600 display + max media volume (software renderer)..."
