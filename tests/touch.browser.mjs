@@ -216,10 +216,17 @@ try {
   });
   assert.equal(await page.evaluate(() => window.__sessions.length), starts, 'healthy Auto with coalesced frames must not downgrade/restart');
   await page.evaluate(() => { Object.defineProperty(performance, 'now', { configurable: true, value: window.__realNow }); });
+  const beforePlayback = await page.evaluate(() => window.__shell.length);
+  await page.getByRole('button', { name: 'Playback diagnostics', exact: true }).click();
+  await page.getByText('Playback / network diagnostics (read-only)', { exact: false }).waitFor();
+  const playbackCommands = await page.evaluate((start) => window.__shell.slice(start), beforePlayback);
+  assert.ok(playbackCommands.some(command => command === 'dumpsys connectivity'));
+  assert.ok(playbackCommands.every(command => /^(date -u|settings get|dumpsys (connectivity|package)|pidof |logcat -d)/.test(command)), 'playback diagnostics must be read-only, with no motion test or external probe');
   assert.deepEqual(errors, []);
   console.log('PASS real Chromium / actual React canvas handlers: small drag, release coordinates, 120-move backpressure, cancellation, lost capture, rapid taps; peak outstanding touch writes = 1. Android transport is mocked.');
   console.log('PASS recovery: fresh retry canvases, decoder preferences, explicit failure UI, manual retry, real FHD panel commands, at most one React commit for 120 identical dimension updates.');
   console.log('PASS actual software H.264 decoding/drawing: 54 frames, portrait, landscape and 1920x1080, across 3 decoder lifecycles.');
+  console.log('PASS read-only playback diagnostics entry: no motion probe, account changes or external requests.');
   console.log('PASS display pacing: 120 native VideoFrames coalesce to one latest-frame paint; manual quality stays pinned under distress; healthy Auto coalescing causes no restart.');
 } finally {
   await browser.close();
