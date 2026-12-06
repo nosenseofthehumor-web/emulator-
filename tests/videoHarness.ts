@@ -13,15 +13,16 @@ export async function runVideoSmoke(fixtures: Fixture[]) {
   for (let session = 0; session < 3; session++) {
     const canvas = document.createElement('canvas');
     document.body.append(canvas);
-    const renderer = new CanvasVideoRenderer(canvas);
     let onDraw: (() => void) | undefined;
+    let drawError: unknown;
+    const renderer = new CanvasVideoRenderer(canvas, {
+      onPresented: () => onDraw?.(),
+      onError: (error) => { drawError = error; },
+    });
     const decoder = new WebCodecsVideoDecoder({
       codec: ScrcpyVideoCodecId.H264,
       hardwareAcceleration: 'prefer-software',
-      renderer: {
-        setSize: (w, h) => renderer.setSize(w, h),
-        draw: (frame) => { renderer.draw(frame); onDraw?.(); },
-      },
+      renderer,
     });
     const writer = decoder.writable.getWriter();
     try {
@@ -49,12 +50,38 @@ export async function runVideoSmoke(fixtures: Fixture[]) {
         results.push({ width: canvas.width, height: canvas.height, frames: drawn });
       }
       await nextPaint();
-      if (decoder.framesRendered === 0) throw new Error('No presented frames counted');
+      if (drawError) throw drawError;
+      if (renderer.framesPresented === 0) throw new Error('No presented frames counted');
     } finally {
+      renderer.dispose();
       decoder.dispose();
       writer.releaseLock();
       canvas.remove();
     }
   }
   return results;
+}
+
+/** Real native VideoFrames, one display tick: no FIFO or burst of canvas blits. */
+export async function runPresentationBurst() {
+  const source = document.createElement('canvas');
+  source.width = 160; source.height = 90;
+  const output = document.createElement('canvas');
+  const context = source.getContext('2d')!;
+  const renderer = new CanvasVideoRenderer(output);
+  try {
+    for (let i = 0; i < 120; i++) {
+      context.fillStyle = `rgb(${i},0,0)`;
+      context.fillRect(0, 0, 160, 90);
+      const frame = new VideoFrame(source, { timestamp: i * 16667 });
+      renderer.draw(frame);
+      frame.close();
+    }
+    const beforePaint = renderer.framesPresented;
+    await nextPaint();
+    const afterPaint = renderer.framesPresented;
+    const coalesced = renderer.framesCoalesced;
+    const red = output.getContext('2d')!.getImageData(0, 0, 1, 1).data[0];
+    return { beforePaint, afterPaint, coalesced, red };
+  } finally { renderer.dispose(); }
 }

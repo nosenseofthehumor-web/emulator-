@@ -29,7 +29,7 @@ export interface GovernorSample {
   fps: number;
   /** Video packets received in the last second. */
   rx: number;
-  /** Frames the browser decoder discarded in the last second. */
+  /** Frames not presented, including intentional pre-paint coalescing. */
   skipped: number;
   /** Smoothed arrival-vs-encoder-clock drift, ms. */
   lagMs: number;
@@ -59,12 +59,15 @@ export interface GovernorOptions {
   targetFps: number;
   /** Highest rung allowed to start with. */
   ceiling?: number;
-  /** When false the controller only ever steps down (manual sharp modes). */
+  /** When false, disable upward probes (only Auto uses this controller). */
   allowUp?: boolean;
 }
 
 const WARMUP_MS = 4_000;
 const MIN_HOLD_BEFORE_UP_MS = 20_000;
+// A resolution change restarts the encoder. Do not cascade through rungs every
+// few seconds and create more visible stalls than the original disturbance.
+const MIN_HOLD_BEFORE_DOWN_MS = 12_000;
 const DISTRESS_SAMPLES_TO_DROP = 3;
 const HEALTHY_DRAG_SAMPLES_TO_RISE = 4;
 const CEILING_RELAX_MS = 5 * 60_000;
@@ -120,18 +123,22 @@ export class QualityGovernor {
   sample(s: GovernorSample): GovernorDecision {
     if (s.nowMs - this.startedAt < WARMUP_MS) return { action: 'hold' };
 
-    this.lagHistory.push(s.lagMs);
+    // Lag left over from the last packet is not evidence on an idle screen.
+    if (s.rx > 0) this.lagHistory.push(s.lagMs);
+    else this.lagHistory = [];
     if (this.lagHistory.length > 4) this.lagHistory.shift();
     const oldestLag = this.lagHistory[0];
 
     const lagGrowing =
       this.lagHistory.length >= 3 && s.lagMs > 700 && s.lagMs - oldestLag > 250;
-    const lagRunaway = s.lagMs > 2_500;
-    const browserBound = s.skipped >= Math.max(3, s.rx * 0.25);
-    // rx <= fps means packets are not arriving faster than frames are drawn: the
-    // network is not the limit, so shrinking the video *will* help by making each
-    // frame cheaper. Only a drag counts as evidence, and it is judged against the
-    // smoothness floor (minus a small tolerance), not the preset's target.
+    const lagRunaway = s.rx > 0 && s.lagMs > 2_500;
+    // The decoder's "skipped" counter includes intentional coalescing: several
+    // decoded frames can arrive between two display refreshes. A healthy 25/30
+    // fps presentation must not be downgraded just because input was bursty.
+    const browserBound = s.fps < HARD_FPS_COLLAPSE && s.rx >= HARD_FPS_COLLAPSE &&
+      s.skipped >= Math.max(3, s.rx * 0.25);
+    // Sustained collapse during interaction warrants trying a cheaper Auto
+    // rung, but packet/presentation counts do not establish its root cause.
     const dragStarved =
       s.dragging &&
       s.fps < HARD_FPS_COLLAPSE &&
@@ -141,7 +148,7 @@ export class QualityGovernor {
     if (lagGrowing || lagRunaway) {
       reason = `the link is queueing video (${Math.round(s.lagMs)} ms behind)`;
     } else if (browserBound) {
-      reason = `the browser dropped ${s.skipped} frames/s`;
+      reason = `presentation fell to ${s.fps} fps while receiving ${s.rx} frames/s`;
     } else if (dragStarved) {
       reason = `only ${s.fps} fps while dragging`;
     }
@@ -149,9 +156,11 @@ export class QualityGovernor {
     if (reason) {
       this.healthyDrags = 0;
       this.lastDistressAt = s.nowMs;
-      // Runaway lag is unambiguous; the others need to repeat once.
+      // Runaway lag can use the next allowed change; other distress must
+      // persist for three samples. The hold period prevents restart cascades.
       this.distress += lagRunaway ? DISTRESS_SAMPLES_TO_DROP : 1;
-      if (this.distress >= DISTRESS_SAMPLES_TO_DROP && this.rung > 0) {
+      if (this.distress >= DISTRESS_SAMPLES_TO_DROP && this.rung > 0 &&
+          s.nowMs - this.lastChangeAt >= MIN_HOLD_BEFORE_DOWN_MS) {
         this.distress = 0;
         const next = this.rung - 1;
         // The rung just left cannot be sustained right now.
@@ -197,10 +206,9 @@ export class QualityGovernor {
   }
 }
 
-// v5: the governor is now far less eager to step down (collapse threshold 15,
-// three samples to drop) and starts at Sharp. Clear any ceiling recorded by v4
-// so a previous step-down does not pin the user to Smooth.
-const KEY_PREFIX = 'droidpocket_auto_quality_v5:';
+// v6: old ceilings may have been recorded from intentional frame coalescing,
+// background-tab counters or startup samples. Do not carry that misdiagnosis on.
+const KEY_PREFIX = 'droidpocket_auto_quality_v6:';
 
 export interface SavedAutoQuality {
   rung: number;

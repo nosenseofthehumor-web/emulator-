@@ -15,13 +15,22 @@ function canvasMock() {
   return { canvas, contexts, frames, clears: () => clears };
 }
 
-test('video presentation does not probe or lock WebGL/bitmap contexts', () => {
+test('video presentation draws at the display tick without locking WebGL/bitmap contexts', () => {
   const h = canvasMock();
-  const renderer = new CanvasVideoRenderer(h.canvas);
-  const frame = {} as VideoFrame;
-  renderer.draw(frame);
+  let paint!: FrameRequestCallback;
+  const renderer = new CanvasVideoRenderer(h.canvas, {
+    scheduler: { request: (callback) => { paint = callback; return 1; }, cancel: () => {} },
+  });
+  let closed = 0;
+  const clone = { displayWidth: 720, displayHeight: 1600, close: () => { closed++; } };
+  renderer.draw({ clone: () => clone } as unknown as VideoFrame);
+  assert.deepEqual(h.frames, []);
+  paint(16);
   assert.deepEqual(h.contexts, ['2d']);
-  assert.deepEqual(h.frames, [frame]);
+  assert.deepEqual(h.frames, [clone]);
+  assert.equal(closed, 1);
+  assert.equal(renderer.framesPresented, 1);
+  renderer.dispose();
 });
 
 test('identical video dimensions do not clear the display on each frame', () => {
