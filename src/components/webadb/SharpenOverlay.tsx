@@ -132,6 +132,7 @@ export function SharpenOverlay({
     let raf = 0;
     let disposed = false;
     let lastFrameCount = -1;
+    let lastSource: HTMLCanvasElement | null = null;
     let lastSrcW = 0;
     let lastSrcH = 0;
     let lastBoxW = 0;
@@ -166,6 +167,7 @@ export function SharpenOverlay({
       if (getFrameCount) {
         const frameCount = getFrameCount();
         const unchanged =
+          src === lastSource &&
           lastFrameCount !== -1 &&
           frameCount === lastFrameCount &&
           srcW === lastSrcW &&
@@ -174,6 +176,7 @@ export function SharpenOverlay({
           height === lastBoxH &&
           !resized;
         if (unchanged) return;
+        lastSource = src;
         lastFrameCount = frameCount;
         lastSrcW = srcW;
         lastSrcH = srcH;
@@ -203,6 +206,12 @@ export function SharpenOverlay({
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
+      gl.deleteTexture(tex);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.deleteShader(vertex);
+      gl.deleteShader(fragment);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
       canvas.remove();
     };
   }, [source, enabled, getFrameCount]);

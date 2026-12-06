@@ -278,9 +278,10 @@ export async function connectRemoteWsAdb(
     duplex.createWritable(
       new MaybeConsumable.WritableStream<Uint8Array>({
         write(chunk) {
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send(new Uint8Array(chunk));
+          if (socket.readyState !== WebSocket.OPEN) {
+            throw new Error('ADB WebSocket disconnected; reconnect the device.');
           }
+          socket.send(new Uint8Array(chunk));
         },
       })
     ),
@@ -350,7 +351,7 @@ export function drawFramebufferToCanvas(
     canvas.height = height;
   }
   const ctx = canvas.getContext('2d');
-  if (!ctx) return { width, height };
+  if (!ctx) throw new Error('Screenshot canvas is unavailable; switch back to live video or reconnect.');
 
   const imageData = ctx.createImageData(width, height);
   const out = imageData.data;
