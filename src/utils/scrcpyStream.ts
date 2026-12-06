@@ -2,6 +2,7 @@ import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
 import { CanvasVideoRenderer } from './videoRenderer';
+import { StreamClock } from './streamClock';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
   DefaultServerPath,
@@ -23,7 +24,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-2';
+export const STREAM_ENGINE_VERSION = 'live-canvas-3';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -55,6 +56,7 @@ function uint8ArrayToStream(bytes: Uint8Array): AdbReadableStream<MaybeConsumabl
 export interface ScrcpySession {
   client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>>;
   decoder: WebCodecsVideoDecoder;
+  readonly framesPresented: number;
   controller: ScrcpyControlMessageWriter | undefined;
   /** Call from a click/touch so the browser allows sound to start. */
   resumeAudio: () => void;
@@ -79,9 +81,8 @@ export interface StartScrcpyOptions {
   onError: (err: Error) => void;
   /**
    * Called about once a second. `rx` is video packets received from the phone,
-   * `skipped` is frames the browser decoder threw away. Comparing them says
-   * whether a low frame rate comes from the phone (rx low) or the browser
-   * (rx high, fps low).
+   * `skipped` includes intentional coalescing before display refresh, not only
+   * decoder loss. Compare against presentation rate before judging overload.
    */
   onStats?: (stats: {
     fps: number;
@@ -507,12 +508,13 @@ export async function startScrcpySession({
 
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
   let decoder: WebCodecsVideoDecoder | undefined;
+  let renderer: CanvasVideoRenderer | undefined;
   let removeResizeListener: (() => void) | undefined;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
   let rxPackets = 0;
   let rxBytes = 0;
   let lagMs = 0;
-  let clockBase: { wall: number; pts: bigint } | null = null;
+  const clock = new StreamClock();
   let serverLog = '';
   let disposed = false;
   let audioPlayer: ScrcpyAudioPlayer | null = null;
@@ -548,7 +550,6 @@ export async function startScrcpySession({
       });
 
     const videoStream = await wait(client.videoStream, 'waiting for video metadata');
-    const renderer = new CanvasVideoRenderer(canvas);
     // Metadata and SPS dimensions do not prove the decoder has displayed video.
     // Keep this attempt in startup until the first frame has actually been drawn.
     const gate = createFirstFrameGate(onError);
@@ -556,16 +557,16 @@ export async function startScrcpySession({
     const failStream = (reason: unknown) => gate.fail(new Error(
       `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
     ));
+    renderer = new CanvasVideoRenderer(canvas, {
+      onPresented: () => {
+        if (!disposed && !startup.signal.aborted) gate.drawn();
+      },
+      onError: failStream,
+    });
+    const liveRenderer = renderer;
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
-      renderer: {
-        setSize: (width, height) => renderer.setSize(width, height),
-        draw: async (frame) => {
-          if (disposed || startup.signal.aborted) return;
-          await renderer.draw(frame);
-          if (!disposed && !startup.signal.aborted) gate.drawn();
-        },
-      },
+      renderer: liveRenderer,
       hardwareAcceleration: decoderAcceleration,
     });
 
@@ -579,7 +580,9 @@ export async function startScrcpySession({
     // slowing down) when it cannot keep up, so this is the honest measurement
     // of whether the chosen quality is actually sustainable.
     if (onStats) {
-      let lastFrames = decoder.framesRendered;
+      let lastFrames = liveRenderer.framesPresented;
+      let lastCoalesced = liveRenderer.framesCoalesced;
+      let suspended = document.hidden;
       let lastSkipped = decoder.framesSkipped;
       let lastRx = rxPackets;
       let lastBytes = rxBytes;
@@ -588,11 +591,27 @@ export async function startScrcpySession({
         const now = performance.now();
         const elapsed = (now - lastAt) / 1000;
         if (elapsed < 0.2) return;
-        const frames = decoder?.framesRendered ?? lastFrames;
+        if (document.hidden || suspended) {
+          suspended = document.hidden;
+          lastFrames = liveRenderer.framesPresented;
+          lastCoalesced = liveRenderer.framesCoalesced;
+          lastSkipped = decoder?.framesSkipped ?? lastSkipped;
+          lastRx = rxPackets;
+          lastBytes = rxBytes;
+          lastAt = now;
+          clock.reset();
+          lagMs = 0;
+          return;
+        }
+        const frames = liveRenderer.framesPresented;
         const skippedTotal = decoder?.framesSkipped ?? lastSkipped;
         const fps = Math.max(0, Math.round((frames - lastFrames) / elapsed));
         const shots = Math.max(0, Math.round((rxPackets - lastRx) / elapsed));
-        const skipped = Math.max(0, skippedTotal - lastSkipped);
+        // Both counters include intentional coalescing, not proof of decode
+        // failure. Keep units per second consistent even after a delayed timer.
+        const coalesced = liveRenderer.framesCoalesced;
+        const skipped = Math.max(0, Math.round(Math.max(skippedTotal - lastSkipped, coalesced - lastCoalesced) / elapsed));
+        lastCoalesced = coalesced;
         const kbps = Math.max(0, Math.round(((rxBytes - lastBytes) * 8) / 1000 / elapsed));
         lastFrames = frames;
         lastSkipped = skippedTotal;
@@ -633,21 +652,13 @@ export async function startScrcpySession({
       .pipeTo(
         new AdbWritableStream<ScrcpyMediaStreamPacket>({
           async write(chunk) {
-            if (chunk.type === 'data') {
+            if (chunk.type === 'configuration') {
+              clock.reset();
+              lagMs = 0;
+            } else if (chunk.type === 'data') {
               rxPackets += 1;
               rxBytes += chunk.data.byteLength;
-              if (chunk.pts !== undefined) {
-                // Stamp arrival *here*, before the decoder write is awaited:
-                // measuring after it would attribute a slow browser decoder to
-                // the network and step the quality down for the wrong reason.
-                // pts is the encoder's microsecond clock; the first packet
-                // anchors the two clocks and later drift is queueing.
-                const arrivedAt = performance.now();
-                if (!clockBase) clockBase = { wall: arrivedAt, pts: chunk.pts };
-                const ptsMs = Number(chunk.pts - clockBase.pts) / 1000;
-                const raw = arrivedAt - clockBase.wall - ptsMs;
-                lagMs = lagMs * 0.8 + Math.max(0, raw) * 0.2;
-              }
+              if (chunk.pts !== undefined) lagMs = clock.observe(chunk.pts, performance.now());
             }
             await decoderWriter.write(chunk);
           },
@@ -673,6 +684,7 @@ export async function startScrcpySession({
     return {
       client: liveClient,
       decoder: liveDecoder,
+      get framesPresented() { return liveRenderer.framesPresented; },
       controller: liveClient.controller,
       resumeAudio: () => audioPlayer?.resume(),
       dispose: async () => {
@@ -684,6 +696,7 @@ export async function startScrcpySession({
         if (statsTimer) clearInterval(statsTimer);
         audioPlayer?.dispose();
         liveRemoveResize();
+        liveRenderer.dispose();
         try {
           liveDecoder.dispose();
         } catch {
@@ -706,6 +719,7 @@ export async function startScrcpySession({
     if (statsTimer) clearInterval(statsTimer);
     try {
       removeResizeListener?.();
+      renderer?.dispose();
       decoder?.dispose();
     } catch {
       // Ignore

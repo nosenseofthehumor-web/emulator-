@@ -175,10 +175,52 @@ try {
   assert.equal(decoded.length, 9);
   assert.ok(decoded.every(result => result.frames === 6));
   assert.equal(decoded.filter(result => result.width === 1920 && result.height === 1080).length, 3);
+  const burst = await page.evaluate(async () => {
+    const { runPresentationBurst } = await import('/tests/videoHarness.ts');
+    return runPresentationBurst();
+  });
+  assert.equal(burst.beforePaint, 0);
+  assert.equal(burst.afterPaint, 1);
+  assert.equal(burst.coalesced, 119);
+  assert.ok(Math.abs(burst.red - 119) <= 1, 'display must contain the newest frame, not the oldest queued frame');
+
+  // Advance only the governor's monotonic clock, not browser/network timers.
+  // The actual component effects and stats handlers remain under test.
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-fast');
+  await page.waitForFunction(() => window.__latest.preset === 'fast');
+  await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    window.__realNow = performance.now.bind(performance);
+    window.__clockOffset = 20000;
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => window.__realNow() + window.__clockOffset });
+  });
+  let starts = await page.evaluate(() => window.__sessions.length);
+  for (let i = 0; i < 4; i++) await page.evaluate(async () => {
+    window.__clockOffset += 1000;
+    window.__latest.onStats({ fps: 10, rx: 10, skipped: 0, kbps: 2000, lagMs: 4000, width: 720, height: 1600 });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-fast', 'manual quality must not be overridden by Auto');
+  assert.equal(await page.evaluate(() => window.__sessions.length), starts, 'bad stats must not restart a manually pinned stream');
+
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-auto');
+  await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    window.__clockOffset += 20000;
+  });
+  starts = await page.evaluate(() => window.__sessions.length);
+  for (let i = 0; i < 3; i++) await page.evaluate(async () => {
+    window.__clockOffset += 1000;
+    window.__latest.onStats({ fps: 25, rx: 50, skipped: 25, kbps: 2000, lagMs: 0, width: 720, height: 1600 });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.evaluate(() => window.__sessions.length), starts, 'healthy Auto with coalesced frames must not downgrade/restart');
+  await page.evaluate(() => { Object.defineProperty(performance, 'now', { configurable: true, value: window.__realNow }); });
   assert.deepEqual(errors, []);
   console.log('PASS real Chromium / actual React canvas handlers: small drag, release coordinates, 120-move backpressure, cancellation, lost capture, rapid taps; peak outstanding touch writes = 1. Android transport is mocked.');
   console.log('PASS recovery: fresh retry canvases, decoder preferences, explicit failure UI, manual retry, real FHD panel commands, at most one React commit for 120 identical dimension updates.');
   console.log('PASS actual software H.264 decoding/drawing: 54 frames, portrait, landscape and 1920x1080, across 3 decoder lifecycles.');
+  console.log('PASS display pacing: 120 native VideoFrames coalesce to one latest-frame paint; manual quality stays pinned under distress; healthy Auto coalescing causes no restart.');
 } finally {
   await browser.close();
 }

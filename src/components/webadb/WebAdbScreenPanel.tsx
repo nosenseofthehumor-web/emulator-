@@ -279,7 +279,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   // Stable identity so the sharpen overlay is not torn down and rebuilt on every
   // render. Lets it skip the full-resolution texture upload when nothing moved.
   const getDecodedFrameCount = useCallback(
-    () => scrcpySessionRef.current?.decoder.framesRendered ?? 0,
+    () => scrcpySessionRef.current?.framesPresented ?? 0,
     []
   );
 
@@ -418,10 +418,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           decoder: 'no-preference',
         },
         {
-          preset: 'safe',
+          preset: streamMode === 'scrcpy-auto' ? 'safe' : basePreset,
           audio: false,
           lowLatencyCodecOpts: false,
-          label: 'compatibility · max 960px · software decoder',
+          label: streamMode === 'scrcpy-auto'
+            ? 'compatibility · max 960px · software decoder'
+            : 'software decoder · selected quality retained',
           decoder: 'prefer-software',
         },
       ];
@@ -536,6 +538,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             return;
           }
           scrcpySessionRef.current = session;
+          // Warm-up starts at the first drawn frame, not before a potentially
+          // long server upload/codec startup. Recovery gets a new warm-up too.
+          governorRef.current?.restart(autoRung, performance.now());
           decoderFallbackRef.current = i;
           setMirrorError(null);
           setStreamNote(i === 0
@@ -599,53 +604,39 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
   }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, displayTarget]);
 
-  // Quality governor. Auto walks the ladder up and down; the manual Sharp / HD
-  // modes get the same watchdog but may only step down, and say so. Judging uses
-  // signals that do not depend on how busy the screen is (see qualityGovernor),
-  // so an idle home screen is never mistaken for a stall.
-  const guardedRung = streamMode === 'scrcpy-fast' || streamMode === 'scrcpy-hd'
-    ? AUTO_LADDER.length - 1
-    : -1;
-  const governedMode = streamMode === 'scrcpy-auto' || guardedRung >= 0;
-  const governedRung = streamMode === 'scrcpy-auto' ? autoRung : guardedRung;
-
-  // A new session (mode switch, rung change, reconnect) starts a fresh warm-up.
   useEffect(() => {
-    if (!governedMode) {
+    const onVisibility = () => {
+      if (!document.hidden) {
+        governorRef.current?.restart(autoRung, performance.now());
+        dragMovesRef.current = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [autoRung]);
+
+  // Only Auto may change quality. Manual modes remain pinned, including during
+  // congestion; silently switching them to Auto breaks the user's selection.
+  useEffect(() => {
+    if (streamMode !== 'scrcpy-auto') {
       governorRef.current = null;
       return;
     }
     const top = ladder.length - 1;
     const saved = loadAutoQuality(bridgeHost(), ladder.length);
-    // Auto honours a remembered ceiling but never below the rung the stream is
-    // actually running, or governor and picture would disagree about where we
-    // are. A manual preset is treated as "one rung above the top": the first
-    // step down then lands on turbo, which is what a user expects after Sharp
-    // or HD fails — not on the cheapest rung.
-    const ceiling =
-      streamMode === 'scrcpy-auto'
-        ? Math.max(governedRung, Math.min(saved?.ceiling ?? top, top))
-        : top;
-    const gov = new QualityGovernor(
-      {
-        rungs: ladder.length,
-        targetFps: MIN_SMOOTH_FPS,
-        ceiling,
-        allowUp: streamMode === 'scrcpy-auto',
-      },
-      streamMode === 'scrcpy-auto' ? governedRung : top,
-      performance.now()
-    );
+    const gov = new QualityGovernor({
+      rungs: ladder.length,
+      targetFps: MIN_SMOOTH_FPS,
+      ceiling: Math.max(autoRung, Math.min(saved?.ceiling ?? top, top)),
+    }, autoRung, performance.now());
     governorRef.current = gov;
     dragMovesRef.current = 0;
-    return () => {
-      governorRef.current = null;
-    };
-  }, [governedMode, streamMode, governedRung, panelNonce, ladder]);
+    return () => { governorRef.current = null; };
+  }, [streamMode, autoRung, panelNonce, ladder, recoveryNonce]);
 
   useEffect(() => {
     const gov = governorRef.current;
-    if (!gov || !streamStats || !isScrcpyMode) return;
+    if (!gov || !streamStats || streamStats.kind !== 'video' || streamMode !== 'scrcpy-auto' || !scrcpySessionRef.current || document.hidden) return;
     const moves = dragMovesRef.current;
     dragMovesRef.current = 0;
     // A probe is not evidence about the user's experience (see probingRef).
@@ -664,22 +655,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     });
     if (decision.action === 'hold') return;
     const label = ladder[gov.rung].label;
-    if (streamMode !== 'scrcpy-auto') {
-      // Manual Sharp / HD could not hold up: hand over to Auto below it instead
-      // of leaving the user on a slideshow.
-      setStreamMode('scrcpy-auto');
-      setLastActiveMode('scrcpy-auto');
-      rememberStreamMode('scrcpy-auto');
-      setStreamNote(
-        `That quality could not be sustained (${decision.reason}). Auto switched to ${label} to stop the stutter.`
-      );
-    } else {
-      setStreamNote(
-        decision.action === 'down'
-          ? `Auto lowered quality to ${label}: ${decision.reason}.`
-          : `Auto raised quality to ${label}: ${decision.reason}.`
-      );
-    }
+    setStreamNote(
+      decision.action === 'down'
+        ? `Auto lowered quality to ${label}: ${decision.reason}.`
+        : `Auto raised quality to ${label}: ${decision.reason}.`
+    );
     saveAutoQuality(bridgeHost(), { rung: gov.rung, ceiling: gov.ceiling });
     setAutoRung(gov.rung);
   }, [streamStats, isScrcpyMode, streamMode, ladder]);
@@ -1441,7 +1421,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {isScrcpyMode && streamStats && streamStats.fps > 0 && (
               <span
-                title={`Decoded ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames skipped by the browser · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
+                title={`Presented ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames not presented (includes intentional coalescing) · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
                   streamStats.fps >= targetFpsForMode(streamMode) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
@@ -1512,6 +1492,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             </button>
             <select
               aria-label="Stream quality"
+              title="Only Auto changes quality automatically. Manual modes keep your selected resolution."
               value={streamMode}
               onChange={(e) => {
                 const next = e.target.value as StreamMode;
