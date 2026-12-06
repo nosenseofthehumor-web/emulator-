@@ -3,6 +3,7 @@ import type { Adb } from '@yume-chan/adb';
 import { withDeadline } from '../../utils/asyncDeadline';
 import { TouchQueue } from '../../utils/touchQueue';
 import { collectGameGraphicsDiagnostics } from '../../utils/gameGraphicsDiagnostics';
+import { collectPlaybackDiagnostics } from '../../utils/playbackDiagnostics';
 import { DecodeHealth, StreamRecovery, displayPanel } from '../../utils/streamStability';
 import {
   AndroidKeyCode,
@@ -12,6 +13,7 @@ import {
 } from '@yume-chan/scrcpy';
 import {
   Activity,
+  Clapperboard,
   Camera,
   ChevronLeft,
   Circle,
@@ -883,6 +885,17 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     }
   }, [adb, doctorBusy]);
 
+  const runPlaybackDoctor = useCallback(async () => {
+    if (!adb || doctorBusy) return;
+    setDoctorBusy(true);
+    setDoctorReport('Reading playback/network settings and scoped errors. No app restart or data reset…');
+    try {
+      setDoctorReport(await collectPlaybackDiagnostics((command) => runAdbShell(adb, command)));
+    } catch (error) {
+      setDoctorReport(`Playback diagnostics failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally { setDoctorBusy(false); }
+  }, [adb, doctorBusy]);
+
   const runDoctor = useCallback(async () => {
     if (!adb || doctorBusy) return;
     setDoctorBusy(true);
@@ -1490,6 +1503,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             >
               <Activity className="w-3.5 h-3.5" />
             </button>
+            {adb && (
+              <button type="button" disabled={doctorBusy}
+                onClick={() => { setDoctorOpen(true); void runPlaybackDoctor(); }}
+                title="Read-only YouTube/playback network diagnostics. No swipe test or app restart."
+                aria-label="Playback diagnostics"
+                className="p-1.5 rounded-lg border border-slate-600 text-slate-400 hover:text-emerald-400 disabled:opacity-50">
+                <Clapperboard className="w-3.5 h-3.5" />
+              </button>
+            )}
             <select
               aria-label="Stream quality"
               title="Only Auto changes quality automatically. Manual modes keep your selected resolution."
@@ -1982,6 +2004,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                             className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                           >
                             {doctorBusy ? 'Running...' : 'Re-run'}
+                          </button>
+                          <button type="button" onClick={() => void runPlaybackDoctor()} disabled={doctorBusy}
+                            title="Read clock, network settings and scoped YouTube/Chrome errors. No account or app-data changes."
+                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50">
+                            Playback / network
                           </button>
                           <button
                             type="button"
