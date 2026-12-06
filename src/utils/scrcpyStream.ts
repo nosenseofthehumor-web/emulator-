@@ -1,6 +1,7 @@
 import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
+import { CanvasVideoRenderer } from './videoRenderer';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
   DefaultServerPath,
@@ -9,9 +10,7 @@ import {
   type ScrcpyMediaStreamPacket,
 } from '@yume-chan/scrcpy';
 import {
-  BitmapVideoFrameRenderer,
   WebCodecsVideoDecoder,
-  WebGLVideoFrameRenderer,
 } from '@yume-chan/scrcpy-decoder-webcodecs';
 import {
   isWebCodecsOpusSupported,
@@ -23,6 +22,8 @@ import {
   WritableStream as AdbWritableStream,
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
+
+export const STREAM_ENGINE_VERSION = 'live-canvas-2';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -60,11 +61,13 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'safe';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
   signal?: AbortSignal;
+  /** Hardware preference is a hint; a retry can let the browser choose another decoder. */
+  decoderAcceleration?: HardwareAcceleration;
   adb: Adb;
   canvas: HTMLCanvasElement;
   preset: ScrcpyPreset;
@@ -178,33 +181,18 @@ const PRESETS: Record<
     maxFps: 25,
     codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
+  fhd: {
+    maxSize: 1920,
+    videoBitRate: 8_000_000,
+    maxFps: 25,
+    codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
+  },
   safe: {
     maxSize: 960,
     videoBitRate: 2_000_000,
     maxFps: 30,
   },
 };
-
-/**
- * The WebGL frame renderer from @yume-chan sets NEAREST for both minification
- * and magnification. Downscaling a 1080-wide stream into a ~400 CSS px panel
- * with NEAREST drops pixels and makes text shimmer, so switch the texture to
- * LINEAR once the renderer has bound it. Safe no-op if it cannot be found.
- */
-function preferLinearFiltering(canvas: HTMLCanvasElement): void {
-  try {
-    const gl = (canvas.getContext('webgl2') ||
-      canvas.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return;
-    const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
-    if (!texture) return;
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  } catch {
-    // Renderer already drew with its own filters; quality stays usable.
-  }
-}
 
 /**
  * Local emulators (the Windows installer, run-local.sh) sit next to a real GPU,
@@ -293,7 +281,9 @@ export type StreamPresetMode =
   | 'scrcpy-crisp-m'
   | 'scrcpy-crisp-l'
   | 'scrcpy-fast'
-  | 'scrcpy-hd';
+  | 'scrcpy-hd'
+  | 'scrcpy-display'
+  | 'scrcpy-1080p';
 
 const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-auto',
@@ -303,6 +293,8 @@ const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-crisp-l',
   'scrcpy-fast',
   'scrcpy-hd',
+  'scrcpy-display',
+  'scrcpy-1080p',
 ];
 
 /**
@@ -416,7 +408,7 @@ export const MIN_SMOOTH_FPS = 25;
 
 /** Frames per second a mode asks for; the UI judges fps against this. */
 export function targetFpsForMode(mode: string): number {
-  return mode === 'scrcpy-turbo' ? 60 : 30;
+  return PRESETS[presetForMode(mode, AUTO_START_RUNG)].maxFps;
 }
 
 /** Saved user choice, else the proven-smooth preset. */
@@ -430,6 +422,7 @@ export function presetForMode(
     return ladder[rung].preset;
   }
   if (isCrispMode(mode)) return 'crisp';
+  if (mode === 'scrcpy-display' || mode === 'scrcpy-1080p') return 'fhd';
   if (mode === 'scrcpy-hd') return 'hd';
   if (mode === 'scrcpy-fast') return 'fast';
   return 'turbo';
@@ -458,23 +451,9 @@ export function rememberStreamMode(mode: string): void {
   }
 }
 
-function createFastRenderer(canvas: HTMLCanvasElement) {
-  if (WebGLVideoFrameRenderer.isSupported) {
-    try {
-      // enableCapture => preserveDrawingBuffer: true. Reading a WebGL canvas
-      // whose buffer is not preserved is undefined once the frame is composited,
-      // which made the browser-sharpening overlay pick up cleared buffers and
-      // flicker. Keeping the buffer costs a copy per frame and fixes it.
-      return new WebGLVideoFrameRenderer(canvas, true);
-    } catch {
-      // Canvas may already hold a 2d/bitmap context; fall back to Bitmap renderer
-    }
-  }
-  return new BitmapVideoFrameRenderer(canvas);
-}
-
 export async function startScrcpySession({
   signal,
+  decoderAcceleration = 'prefer-hardware',
   adb,
   canvas,
   preset,
@@ -569,7 +548,7 @@ export async function startScrcpySession({
       });
 
     const videoStream = await wait(client.videoStream, 'waiting for video metadata');
-    const renderer = createFastRenderer(canvas);
+    const renderer = new CanvasVideoRenderer(canvas);
     // Metadata and SPS dimensions do not prove the decoder has displayed video.
     // Keep this attempt in startup until the first frame has actually been drawn.
     const gate = createFirstFrameGate(onError);
@@ -577,7 +556,6 @@ export async function startScrcpySession({
     const failStream = (reason: unknown) => gate.fail(new Error(
       `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
     ));
-    preferLinearFiltering(canvas);
     decoder = new WebCodecsVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer: {
@@ -588,7 +566,7 @@ export async function startScrcpySession({
           if (!disposed && !startup.signal.aborted) gate.drawn();
         },
       },
-      hardwareAcceleration: 'prefer-hardware',
+      hardwareAcceleration: decoderAcceleration,
     });
 
     removeResizeListener = decoder.sizeChanged(({ width, height }) => {

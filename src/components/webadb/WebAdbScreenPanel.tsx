@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import { withDeadline } from '../../utils/asyncDeadline';
+import { TouchQueue } from '../../utils/touchQueue';
 import { collectGameGraphicsDiagnostics } from '../../utils/gameGraphicsDiagnostics';
+import { DecodeHealth, StreamRecovery, displayPanel } from '../../utils/streamStability';
 import {
   AndroidKeyCode,
   AndroidKeyEventAction,
@@ -44,6 +46,8 @@ import {
   type AutoRung,
   CRISP_PANELS,
   MIN_SMOOTH_FPS,
+  SHARP_PANEL,
+  STREAM_ENGINE_VERSION,
   bridgeHost,
   isCrispMode,
   fetchHostStat,
@@ -85,6 +89,8 @@ type StreamMode =
   | 'scrcpy-crisp-l'
   | 'scrcpy-fast'
   | 'scrcpy-hd'
+  | 'scrcpy-display'
+  | 'scrcpy-1080p'
   | 'fb-5'
   | 'fb-12'
   | 'paused';
@@ -143,15 +149,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     cx: number;
     cy: number;
     dragging: boolean;
+    pointerId: number;
   } | null>(null);
   const fbQueueRef = useRef<Array<() => Promise<void>>>([]);
   const fbBusyRef = useRef(false);
   const lastSentPointRef = useRef<{ x: number; y: number } | null>(null);
-  const lastMoveSentAtRef = useRef(0);
-  const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
-  const moveQueuedRef = useRef(false);
+  const touchQueueRef = useRef<{ controller: NonNullable<ScrcpySession['controller']>; queue: TouchQueue } | null>(null);
   const controlQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const pollingBusyRef = useRef(false);
+  const captureRequestRef = useRef<Promise<unknown> | null>(null);
   const scrcpySessionRef = useRef<ScrcpySession | null>(null);
   const wheelAccumRef = useRef<{
     dx: number;
@@ -198,7 +203,20 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
+  const [videoFailed, setVideoFailed] = useState(false);
+  const streamModeRef = useRef(streamMode);
+  streamModeRef.current = streamMode;
+  const [recoveryNonce, setRecoveryNonce] = useState(0);
+  const recoveryRef = useRef(new StreamRecovery());
+  const decoderFallbackRef = useRef(0);
+  const lastStreamErrorRef = useRef('');
+  const [isEmulator, setIsEmulator] = useState(false);
+  const [displayTarget, setDisplayTarget] = useState(() => displayPanel(
+    window.screen.width, window.screen.height, window.devicePixelRatio,
+  ));
+  const captureSampleRef = useRef({ frames: 0, at: performance.now() });
   type StreamStats = {
+    kind: 'video' | 'capture';
     fps: number;
     rx: number;
     skipped: number;
@@ -233,16 +251,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   // Bumped after the Android panel is resized so the stream reconnects at the
   // new resolution instead of waiting for the next manual change.
   const [panelNonce, setPanelNonce] = useState(0);
-  const crispPanelRef = useRef<string | null>(null);
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [doctorReport, setDoctorReport] = useState('');
   const [doctorBusy, setDoctorBusy] = useState(false);
   const [doctorCopied, setDoctorCopied] = useState(false);
   const [sharpenEnabled, setSharpenEnabled] = useState(() => {
     try {
-      return localStorage.getItem('droidpocket_sharpen') !== '0';
+      return localStorage.getItem('droidpocket_sharpen') === '1';
     } catch {
-      return true;
+      return false;
     }
   });
   const [launcherOpen, setLauncherOpen] = useState(false);
@@ -266,30 +283,73 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     []
   );
 
-  const enqueueControl = useCallback((fn: () => Promise<void>) => {
-    controlQueueRef.current = controlQueueRef.current.then(fn).catch(() => {
-      // Ignore control errors if stream resets
+  const enqueueControl = useCallback((fn: () => Promise<void>, propagateError = false) => {
+    const result = controlQueueRef.current.then(fn);
+    controlQueueRef.current = result.catch(() => {
+      // Keep the control channel usable after one failed command.
     });
-    return controlQueueRef.current;
+    return propagateError ? result : controlQueueRef.current;
   }, []);
 
+  const getTouchQueue = useCallback(() => {
+    const controller = scrcpySessionRef.current?.controller;
+    if (!controller) return null;
+    if (touchQueueRef.current?.controller !== controller) {
+      touchQueueRef.current?.queue.dispose();
+      const queue = new TouchQueue(async (sample) => {
+        const canvas = canvasRef.current;
+        await enqueueControl(() => {
+          if (scrcpySessionRef.current?.controller !== controller) return Promise.resolve();
+          return controller.injectTouch({
+            action: sample.action === 'down' ? AndroidMotionEventAction.Down
+              : sample.action === 'move' ? AndroidMotionEventAction.Move
+              : sample.action === 'cancel' ? AndroidMotionEventAction.Cancel : AndroidMotionEventAction.Up,
+            pointerId: ScrcpyPointerId.Finger,
+            pointerX: sample.x, pointerY: sample.y,
+            videoWidth: canvas?.width || 1, videoHeight: canvas?.height || 1,
+            pressure: sample.action === 'up' || sample.action === 'cancel' ? 0 : 1,
+            actionButton: 0, buttons: 0,
+          });
+        }, true);
+      }, (error) => {
+        setMirrorError(`Touch input failed: ${error instanceof Error ? error.message : String(error)}. Reconnect the stream.`);
+      });
+      touchQueueRef.current = { controller, queue };
+    }
+    return touchQueueRef.current.queue;
+  }, [enqueueControl]);
+
   const captureFrame = useCallback(async () => {
-    if (!adb || !canvasRef.current || pollingBusyRef.current || fbBusyRef.current || isScrcpyMode) return;
-    pollingBusyRef.current = true;
+    if (!adb || !canvasRef.current || captureRequestRef.current || fbBusyRef.current || isScrcpyMode) return;
+    const canvas = canvasRef.current;
+    const request = adb.framebuffer();
+    captureRequestRef.current = request;
+    const release = () => { if (captureRequestRef.current === request) captureRequestRef.current = null; };
+    void request.then(release, release);
     try {
-      const fb = await adb.framebuffer();
-      const dims = drawFramebufferToCanvas(fb, canvasRef.current);
-      setFrameSize({ w: dims.width, h: dims.height });
+      const fb = await withDeadline(request, 8000, 'Screenshot request timed out; reconnect if Android remains unresponsive.');
+      if (canvasRef.current !== canvas || streamModeRef.current.startsWith('scrcpy-') || streamModeRef.current === 'paused') return;
+      const dims = drawFramebufferToCanvas(fb, canvas);
+      const sample = captureSampleRef.current;
+      sample.frames++;
+      const now = performance.now();
+      if (now - sample.at >= 1000) {
+        const stats: StreamStats = { kind: 'capture', fps: Math.round(sample.frames * 1000 / (now - sample.at)),
+          rx: 0, skipped: 0, kbps: 0, lagMs: 0, w: dims.width, h: dims.height };
+        latestStatsRef.current = stats;
+        setStreamStats(stats);
+        captureSampleRef.current = { frames: 0, at: now };
+      }
+      setFrameSize((prev) => prev.w === dims.width && prev.h === dims.height ? prev : { w: dims.width, h: dims.height });
       setMirrorError(null);
     } catch (err) {
+      if (canvasRef.current !== canvas) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('forbidden') || msg.toLowerCase().includes('secure')) {
         setMirrorError('Protected screen (FLAG_SECURE).');
       } else {
         setMirrorError(msg);
       }
-    } finally {
-      pollingBusyRef.current = false;
     }
   }, [adb, isScrcpyMode]);
 
@@ -298,9 +358,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!adb) return;
     let cancelled = false;
-    void runAdbShell(adb, 'getprop ro.kernel.qemu')
+    setIsEmulator(false);
+    void withDeadline(runAdbShell(adb, 'getprop ro.kernel.qemu'), 5000, 'Device type probe timed out.')
       .then((value) => {
-        if (!cancelled) setLadder(autoLadder(value.trim() === '1'));
+        if (!cancelled) {
+          setIsEmulator(value.trim() === '1');
+          setLadder(autoLadder(value.trim() === '1'));
+        }
       })
       .catch(() => {
         if (!cancelled) setLadder(AUTO_LADDER_CAPPED);
@@ -310,127 +374,199 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
   }, [adb]);
 
+  useEffect(() => { captureRequestRef.current = null; }, [adb]);
   useEffect(() => {
+    recoveryRef.current = new StreamRecovery();
+    decoderFallbackRef.current = 0;
+  }, [adb, streamMode]);
+
+  useEffect(() => {
+    latestStatsRef.current = null;
+    setStreamStats(null);
+    captureSampleRef.current = { frames: 0, at: performance.now() };
     if (!adb || streamMode === 'paused') return;
 
     if (isScrcpyMode) {
+      setVideoFailed(false);
       const canvas = canvasRef.current;
       if (!canvas) return;
       let cancelled = false;
       const startup = new AbortController();
+      let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+      let recovering = false;
+      const decodeHealth = new DecodeHealth(performance.now());
       const basePreset: ScrcpyPreset = presetForMode(streamMode, autoRung, ladder);
       const attempts: Array<{
         preset: ScrcpyPreset;
         audio: boolean;
         lowLatencyCodecOpts: boolean;
         label: string;
+        decoder: HardwareAcceleration;
       }> = [
         {
           preset: basePreset,
           audio: audioEnabled,
           lowLatencyCodecOpts: true,
           label: 'low-latency',
+          decoder: 'prefer-hardware',
         },
         {
           preset: basePreset,
           audio: false,
           lowLatencyCodecOpts: false,
           label: 'standard H.264',
+          decoder: 'no-preference',
         },
         {
           preset: 'safe',
           audio: false,
           lowLatencyCodecOpts: false,
-          label: 'compatibility',
+          label: 'compatibility · max 960px · software decoder',
+          decoder: 'prefer-software',
         },
       ];
 
       const shortError = (err: unknown) =>
         (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 260);
 
-      const fallBackToCapture = (reason: string) => {
+      const stopVideo = (reason: string) => {
         if (cancelled) return;
-        setStreamNote(
-          `Fast touch stream failed (${reason || 'unknown error'}). Using screenshot fallback.`
-        );
-        setStreamMode('fb-5');
-        setLastActiveMode('fb-5');
+        lastStreamErrorRef.current = reason;
+        setVideoFailed(true);
+        setStreamNote(`Live video unavailable (${reason || 'unknown error'}). Retry video, or explicitly choose screenshots. Screenshot swipes only run after release.`);
       };
+
+      const recoverVideo = (reason: string) => {
+        if (cancelled || recovering) return;
+        recovering = true;
+        touchQueueRef.current?.queue.dispose();
+        touchQueueRef.current = null;
+        pointerDownRef.current = null;
+        setTouchIndicator(null);
+        lastStreamErrorRef.current = reason;
+        const delay = recoveryRef.current.nextDelay();
+        decoderFallbackRef.current = Math.min(2, decoderFallbackRef.current + 1);
+        const active = scrcpySessionRef.current;
+        scrcpySessionRef.current = null;
+        if (active) void active.dispose();
+        latestStatsRef.current = null;
+        setStreamStats(null);
+        if (delay === null) { stopVideo(reason); return; }
+        setStreamNote(`Video interrupted (${reason}). Reconnecting in ${delay / 1000}s…`);
+        recoveryTimer = setTimeout(() => {
+          if (!cancelled) setRecoveryNonce((value) => value + 1);
+        }, delay);
+      };
+
+      const onContextLost = (event: Event) => {
+        event.preventDefault();
+        recoverVideo('Browser display context was lost');
+      };
+      canvas.addEventListener('contextlost', onContextLost);
 
       const run = async () => {
         // A 1:1 rung only looks 1:1 if Android renders at the streamed size, so
         // set the panel before the session starts. Two plain commands, because
         // this transport cannot be trusted with shell metacharacters.
-        const wantedPanel = streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel : undefined;
-        // Always apply, even if crispPanelRef thinks it is already set: that ref
-        // is per-page but `wm size` persists on the device, so it can be stale
-        // (a leftover panel from another tab or session) and skipping the apply
-        // would silently render the stream at the wrong size. Setting the same
-        // size again is a no-op on Android, so this costs nothing.
+        const wantedPanel = streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel
+          : isEmulator && streamMode === 'scrcpy-1080p' ? displayPanel(0, 0, 1, true)
+          : isEmulator && streamMode === 'scrcpy-display' ? displayTarget
+          : isEmulator && isCrispMode(streamMode) ? CRISP_PANELS[streamMode]
+          : isEmulator ? SHARP_PANEL
+          : undefined;
+        // Apply inside this cancellable startup, never in a separate unbounded
+        // selector callback. Android panel settings persist between page loads.
+        // Do not resize a physical phone for display-fit/FHD modes.
         if (wantedPanel && !cancelled) {
           try {
             await withDeadline(runAdbShell(adb, `wm size ${wantedPanel.size}`), 5000,
               'Display-size command timed out.', startup.signal);
             await withDeadline(runAdbShell(adb, `wm density ${wantedPanel.density}`), 5000,
               'Display-density command timed out.', startup.signal);
-            crispPanelRef.current = wantedPanel.size;
           } catch {
             // Best effort: the stream still starts at whatever the panel is.
           }
         }
-        let lastError = '';
-        for (let i = 0; i < attempts.length; i++) {
-          if (cancelled) return;
-          const attempt = attempts[i];
-          setStreamNote(i === 0 ? 'Starting stream…'
-            : `Retrying stream (${attempt.label})… Previous attempt: ${lastError}`);
-          try {
-            const session = await startScrcpySession({
-              signal: startup.signal,
-              adb,
-              canvas,
-              preset: attempt.preset,
-              audio: attempt.audio,
-              lowLatencyCodecOpts: attempt.lowLatencyCodecOpts,
-              onResize: (w, h) => {
-                if (!cancelled) setFrameSize({ w, h });
-              },
-              onError: (err) => fallBackToCapture(shortError(err)),
-              onStats: (stats) => {
-                if (!cancelled) {
-                  const next: StreamStats = {
-                    fps: stats.fps,
-                    rx: stats.rx,
-                    skipped: stats.skipped,
-                    w: stats.width,
-                    h: stats.height,
-                    kbps: stats.kbps,
-                    lagMs: stats.lagMs,
-                  };
-                  latestStatsRef.current = next;
-                  setStreamStats(next);
+        // Every decoder attempt gets a newly mounted canvas. A failed renderer
+        // must never leave a context or late draw attached to the next attempt.
+        const i = decoderFallbackRef.current;
+        if (cancelled) return;
+        const attempt = attempts[i];
+        setStreamNote(i === 0 ? 'Starting stream…'
+          : `Retrying stream (${attempt.label})… Previous attempt: ${lastStreamErrorRef.current}`);
+        try {
+          const session = await startScrcpySession({
+            signal: startup.signal,
+            decoderAcceleration: attempt.decoder,
+            adb,
+            canvas,
+            preset: attempt.preset,
+            audio: attempt.audio,
+            lowLatencyCodecOpts: attempt.lowLatencyCodecOpts,
+            onResize: (w, h) => {
+              if (!cancelled) setFrameSize((prev) => prev.w === w && prev.h === h ? prev : { w, h });
+            },
+            onError: (err) => recoverVideo(shortError(err)),
+            onStats: (stats) => {
+              if (!cancelled) {
+                if (recovering) return;
+                const now = performance.now();
+                recoveryRef.current.frame(now, !document.hidden && stats.fps > 0);
+                if (scrcpySessionRef.current && decodeHealth.sample(now, stats.fps, stats.rx, !document.hidden)) {
+                  recoverVideo('Video packets arrived but the browser stopped drawing frames');
+                  return;
                 }
-              },
-            });
-            if (cancelled) {
-              void session.dispose();
-              return;
-            }
-            scrcpySessionRef.current = session;
-            setMirrorError(null);
-            setStreamNote(i === 0 ? '' : `Running in ${attempt.label} mode.`);
+                const next: StreamStats = {
+                  kind: 'video',
+                  fps: stats.fps,
+                  rx: stats.rx,
+                  skipped: stats.skipped,
+                  w: stats.width,
+                  h: stats.height,
+                  kbps: stats.kbps,
+                  lagMs: stats.lagMs,
+                };
+                latestStatsRef.current = next;
+                setStreamStats(next);
+              }
+            },
+          });
+          if (cancelled || recovering) {
+            void session.dispose();
             return;
-          } catch (err) {
-            lastError = shortError(err);
           }
+          scrcpySessionRef.current = session;
+          decoderFallbackRef.current = i;
+          setMirrorError(null);
+          setStreamNote(i === 0
+            ? (basePreset === 'fhd' ? 'Display/FHD mode: up to 1920px. Software-rendered cloud frame rate is not guaranteed.' : '')
+            : `Running in ${attempt.label} mode.`);
+          return;
+        } catch (err) {
+          if (cancelled || recovering) return;
+          const error = shortError(err);
+          lastStreamErrorRef.current = error;
+          if (i < attempts.length - 1) {
+            decoderFallbackRef.current = i + 1;
+            setStreamNote(`Retrying video with ${attempts[i + 1].label} (${error})…`);
+            recoveryTimer = setTimeout(() => {
+              if (!cancelled) setRecoveryNonce((value) => value + 1);
+            }, 250);
+          } else stopVideo(error);
         }
-        fallBackToCapture(lastError);
       };
       void run();
 
       return () => {
         cancelled = true;
+        canvas.removeEventListener('contextlost', onContextLost);
+        if (recoveryTimer) clearTimeout(recoveryTimer);
         startup.abort();
+        touchQueueRef.current?.queue.dispose();
+        touchQueueRef.current = null;
+        pointerDownRef.current = null;
+        setTouchIndicator(null);
+        latestStatsRef.current = null;
         setStreamStats(null);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
@@ -461,7 +597,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, displayTarget]);
 
   // Quality governor. Auto walks the ladder up and down; the manual Sharp / HD
   // modes get the same watchdog but may only step down, and say so. Judging uses
@@ -693,12 +829,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (!parts.length) {
       return `${head} · neither codec nor compositor sampled (guest may be idle)`;
     }
-    const verdict =
-      (b.procs['media.swcodec'] ?? 0) - (a.procs['media.swcodec'] ?? 0) >
-      (b.procs['surfaceflinger'] ?? 0) - (a.procs['surfaceflinger'] ?? 0)
-        ? ' -> the H.264 encoder is costing more than the compositor'
-        : ' -> the compositor is costing more than the encoder';
-    return `${head} · ${parts.join(' · ')}${verdict}`;
+    return `${head} · ${parts.join(' · ')} · process CPU samples do not establish the graphics/encoder bottleneck`;
   }, [adb]);
 
   /**
@@ -787,7 +918,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         return `${label}: <${err instanceof Error ? err.message : String(err)}>`;
       }
     };
-    const lines: string[] = [];
+    const lines: string[] = [`stream-engine: ${STREAM_ENGINE_VERSION} · direct VideoFrame canvas · sharpening ${sharpenEnabled ? 'on' : 'off'}`];
     lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
     // Device identity for compatibility troubleshooting. These properties alone
     // cannot identify why Play Store excludes a particular app; graphics support,
@@ -881,17 +1012,25 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     // press-time snapshot next to a motion test measured 15 s later produced
     // contradictions (a stale 14 fps beside a live 25 fps) that looked like a
     // pipeline fault when the stream had simply recovered in the meantime.
-    const liveStats = latestStatsRef.current ?? streamStats;
+    const liveMode = streamModeRef.current;
+    const expectedKind = liveMode.startsWith('scrcpy-') ? 'video' : 'capture';
+    const liveStats = latestStatsRef.current?.kind === expectedKind ? latestStatsRef.current : null;
+    if (lastStreamErrorRef.current) lines.push(`last-video-error: ${lastStreamErrorRef.current}`);
+    if (liveMode === 'scrcpy-display' || liveMode === 'scrcpy-1080p') {
+      lines.push(`display-target: ${liveMode === 'scrcpy-1080p' ? '1080x1920' : displayTarget.size} · local browser decoding/display; remote Android rendering`);
+    }
     lines.push(
-      `stream: ${streamMode}${streamMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
+      `stream: ${liveMode}${liveMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
         liveStats
-          ? `${liveStats.fps} fps / ${liveStats.rx} pkt / ${liveStats.kbps} kbps / ${liveStats.w}x${liveStats.h} / lag ${Math.round(liveStats.lagMs)} ms / skipped ${liveStats.skipped}`
+          ? liveStats.kind === 'capture'
+            ? `${liveStats.fps} captured fps / ${liveStats.w}x${liveStats.h} · screenshot fallback (not live video)`
+            : `${liveStats.fps} fps / ${liveStats.rx} pkt / ${liveStats.kbps} kbps / ${liveStats.w}x${liveStats.h} / lag ${Math.round(liveStats.lagMs)} ms / skipped ${liveStats.skipped}`
           : 'no session'
       }`
     );
     setDoctorReport(lines.join('\n'));
     setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu, measureMotionFps]);
+  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu, measureMotionFps, displayTarget, sharpenEnabled]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -1074,7 +1213,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb) return;
-    if (!e.isPrimary) return;
+    if (!e.isPrimary || pointerDownRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     canvasRef.current?.focus();
     scrcpySessionRef.current?.resumeAudio();
@@ -1093,136 +1232,56 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       cx: e.clientX,
       cy: e.clientY,
       dragging: false,
+      pointerId: e.pointerId,
     };
     lastSentPointRef.current = rounded;
-    lastMoveSentAtRef.current = performance.now();
-    pendingMoveRef.current = null;
-
-    const controller = scrcpySessionRef.current?.controller;
-    if (controller) {
-      const { w, h } = getVideoDimensions();
-      void enqueueControl(() =>
-        controller.injectTouch({
-          action: AndroidMotionEventAction.Down,
-          pointerId: ScrcpyPointerId.Finger,
-          pointerX: rounded.x,
-          pointerY: rounded.y,
-          videoWidth: w,
-          videoHeight: h,
-          pressure: 1,
-          actionButton: 0,
-          buttons: 0,
-        })
-      );
-    }
+    getTouchQueue()?.push({ action: 'down', ...rounded });
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const down = pointerDownRef.current;
-    if (!adb || !down) return;
+    if (!adb || !down || down.pointerId !== e.pointerId) return;
     dragMovesRef.current += 1;
     updateTouchIndicator(e.clientX, e.clientY);
-
-    // Ignore tiny wobble so a tap stays a clean single touch instead of turning into a drag.
-    if (!down.dragging) {
-      if (Math.hypot(e.clientX - down.cx, e.clientY - down.cy) <= TAP_SLOP_PX) return;
-      down.dragging = true;
-    }
-
-    const controller = scrcpySessionRef.current?.controller;
-    if (!controller) return;
-
-    // Latest-wins: while the network is busy, only the newest finger position is kept,
-    // so the cursor never lags behind your hand (no queue of stale moves).
-    const events =
-      typeof e.nativeEvent.getCoalescedEvents === 'function' ? e.nativeEvent.getCoalescedEvents() : [];
-    const last = events.length > 0 ? events[events.length - 1] : e.nativeEvent;
+    // Touch slop is only for classifying screenshot taps. Android must receive
+    // even small live movements so joysticks and slow drags respond immediately.
+    if (Math.hypot(e.clientX - down.cx, e.clientY - down.cy) > TAP_SLOP_PX) down.dragging = true;
+    const events = typeof e.nativeEvent.getCoalescedEvents === 'function' ? e.nativeEvent.getCoalescedEvents() : [];
+    const last = events.length ? events[events.length - 1] : e.nativeEvent;
     const pt = toDeviceCoords(last.clientX, last.clientY);
-    pendingMoveRef.current = { x: Math.round(pt.x), y: Math.round(pt.y) };
-    if (moveQueuedRef.current) return;
-    moveQueuedRef.current = true;
-
-    void enqueueControl(async () => {
-      moveQueuedRef.current = false;
-      const target = pendingMoveRef.current;
-      pendingMoveRef.current = null;
-      if (!target || !pointerDownRef.current) return;
-      const prev = lastSentPointRef.current;
-      if (prev && prev.x === target.x && prev.y === target.y) return;
-      lastSentPointRef.current = target;
-      const { w, h } = getVideoDimensions();
-      // Fire-and-forget: control messages are ordered on the stream, so waiting
-      // for each write only adds one network round-trip of lag per finger move.
-      void controller
-        .injectTouch({
-          action: AndroidMotionEventAction.Move,
-          pointerId: ScrcpyPointerId.Finger,
-          pointerX: target.x,
-          pointerY: target.y,
-          videoWidth: w,
-          videoHeight: h,
-          pressure: 1,
-          actionButton: 0,
-          buttons: 0,
-        })
-        .catch(() => undefined);
-    });
+    const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
+    const prev = lastSentPointRef.current;
+    if (prev?.x === rounded.x && prev.y === rounded.y) return;
+    lastSentPointRef.current = rounded;
+    getTouchQueue()?.push({ action: 'move', ...rounded });
   };
 
   const handlePointerUp = async (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!adb || !pointerDownRef.current) return;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-    setTouchIndicator(null);
+    if (!adb || !pointerDownRef.current || pointerDownRef.current.pointerId !== e.pointerId) return;
     const start = pointerDownRef.current;
-    const prev = lastSentPointRef.current;
     pointerDownRef.current = null;
-    pendingMoveRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* Browser may already have released capture. */ }
+    setTouchIndicator(null);
     lastSentPointRef.current = null;
 
     const wasTap = !start.dragging;
     if (wasTap) showRipple(start.cx, start.cy);
     // A tap always lifts exactly where it landed, so the phone sees a clean single touch.
     const end = wasTap ? { x: start.x, y: start.y } : toDeviceCoords(e.clientX, e.clientY);
-    const rounded = { x: Math.round(end.x), y: Math.round(end.y) };
-
-    const controller = scrcpySessionRef.current?.controller;
-    if (controller) {
-      const { w, h } = getVideoDimensions();
-      await enqueueControl(async () => {
-        if (!wasTap && prev && (prev.x !== rounded.x || prev.y !== rounded.y)) {
-          await controller.injectTouch({
-            action: AndroidMotionEventAction.Move,
-            pointerId: ScrcpyPointerId.Finger,
-            pointerX: rounded.x,
-            pointerY: rounded.y,
-            videoWidth: w,
-            videoHeight: h,
-            pressure: 1,
-            actionButton: 0,
-            buttons: 0,
-          });
-        }
-        await controller.injectTouch({
-          action: AndroidMotionEventAction.Up,
-          pointerId: ScrcpyPointerId.Finger,
-          pointerX: rounded.x,
-          pointerY: rounded.y,
-          videoWidth: w,
-          videoHeight: h,
-          pressure: 0,
-          actionButton: 0,
-          buttons: 0,
-        });
-      });
+    const queue = getTouchQueue();
+    if (queue) {
+      // Do not snap a small live drag back to its starting point on release.
+      const liveEnd = toDeviceCoords(e.clientX, e.clientY);
+      const point = { x: Math.round(liveEnd.x), y: Math.round(liveEnd.y) };
+      queue.push({ action: 'move', ...point });
+      queue.push({ action: 'up', ...point });
       return;
     }
 
+    // Never replay a live gesture as a shell swipe if the stream disconnected.
+    if (isScrcpyMode) return;
     const heldMs = Date.now() - start.time;
     if (wasTap && heldMs < LONG_PRESS_MS) {
       runFbAction(() => sendDeviceTap(adb, end.x, end.y));
@@ -1232,6 +1291,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       const durationMs = Math.max(110, Math.min(420, heldMs));
       runFbAction(() => sendDeviceSwipe(adb, start.x, start.y, end.x, end.y, durationMs));
     }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const down = pointerDownRef.current;
+    if (!down || down.pointerId !== e.pointerId) return;
+    const last = lastSentPointRef.current ?? { x: Math.round(down.x), y: Math.round(down.y) };
+    getTouchQueue()?.push({ action: 'cancel', ...last });
+    pointerDownRef.current = null;
+    lastSentPointRef.current = null;
+    setTouchIndicator(null);
   };
 
   const handleKey = async (keyCode: number) => {
@@ -1446,42 +1515,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               value={streamMode}
               onChange={(e) => {
                 const next = e.target.value as StreamMode;
+                if (next === 'scrcpy-display') setDisplayTarget(displayPanel(
+                  window.screen.width, window.screen.height, window.devicePixelRatio,
+                ));
+                recoveryRef.current = new StreamRecovery();
                 setStreamNote('');
                 rememberStreamMode(next);
-                // "Crisp" only looks crisp if Android actually renders at the
-                // streamed size: pair a 360x800 panel with a native-resolution
-                // stream so nothing is downscaled. Same pixels as Turbo, but
-                // sharp instead of resampled.
-                const applyPanel = async () => {
-                  if (!adb) return;
-                  // Auto owns the panel: it sets it per rung as the governor moves.
-                  if (next === 'scrcpy-auto') return;
-                  try {
-                    if (isCrispMode(next)) {
-                      const panel = CRISP_PANELS[next];
-                      if (crispPanelRef.current !== panel.size) {
-                        await runAdbShell(
-                          adb,
-                          `wm size ${panel.size}; wm density ${panel.density}`
-                        );
-                        crispPanelRef.current = panel.size;
-                      }
-                    } else if (crispPanelRef.current) {
-                      // Leaving a 1:1 Crisp panel for a standard mode: go back to
-                      // the sharp 720x1600 panel (SHARP_PANEL) that Auto and the
-                      // other presets render at.
-                      await runAdbShell(adb, 'wm size 720x1600; wm density 320');
-                      crispPanelRef.current = null;
-                    }
-                  } catch {
-                    // Panel change is best-effort; the stream still switches.
-                  }
-                };
-                void applyPanel().then(() => {
-                  setStreamMode(next);
-                  if (next !== 'paused') setLastActiveMode(next);
-                  setPanelNonce((n) => n + 1);
-                });
+                setStreamMode(next);
+                if (next !== 'paused') setLastActiveMode(next);
+                setPanelNonce((n) => n + 1);
               }}
               className={`px-2 py-1 rounded-lg text-xs font-mono border outline-none ${
                 wholeScreen
@@ -1496,8 +1538,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   <option value="scrcpy-crisp-l">Crisp L · 540x1200 (1:1)</option>
                   <option value="scrcpy-auto">Auto · adapts to your connection</option>
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
-                  <option value="scrcpy-fast">30 FPS · Sharp (1.3k)</option>
-                  <option value="scrcpy-hd">30 FPS · HD (native)</option>
+                  <option value="scrcpy-fast">25 FPS · Sharp (1.3k)</option>
+                  <option value="scrcpy-hd">25 FPS · HD (native)</option>
+                  {isEmulator && <option value="scrcpy-display">Display fit · up to 1080p</option>}
+                  {isEmulator && <option value="scrcpy-1080p">1080p · 1920×1080 landscape · up to 25 FPS</option>}
                 </>
               )}
               <option value="fb-12">Capture · 12 FPS</option>
@@ -1920,37 +1964,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               {/* Live Interactive Device Canvas */}
               <div className="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
                 <canvas
-                  key={isScrcpyMode ? 'scrcpy-canvas' : 'fb-canvas'}
+                  key={isScrcpyMode ? `scrcpy-canvas-${recoveryNonce}-${panelNonce}` : 'fb-canvas'}
                   ref={canvasRef}
                   tabIndex={0}
                   onKeyDown={(e) => void handleCanvasKeyDown(e)}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={(e) => void handlePointerUp(e)}
-                  onPointerCancel={() => {
-                    setTouchIndicator(null);
-                    const down = pointerDownRef.current;
-                    const ctrl = scrcpySessionRef.current?.controller;
-                    if (down && ctrl) {
-                      const last = lastSentPointRef.current ?? { x: Math.round(down.x), y: Math.round(down.y) };
-                      const { w, h } = getVideoDimensions();
-                      void enqueueControl(() =>
-                        ctrl.injectTouch({
-                          action: AndroidMotionEventAction.Up,
-                          pointerId: ScrcpyPointerId.Finger,
-                          pointerX: last.x,
-                          pointerY: last.y,
-                          videoWidth: w,
-                          videoHeight: h,
-                          pressure: 0,
-                          actionButton: 0,
-                          buttons: 0,
-                        })
-                      );
-                    }
-                    pointerDownRef.current = null;
-                    lastSentPointRef.current = null;
-                  }}
+                  onPointerCancel={handlePointerCancel}
+                  onLostPointerCapture={handlePointerCancel}
                   className="w-full h-full object-contain cursor-grab active:cursor-grabbing touch-none outline-none"
                 />
                 <SharpenOverlay
@@ -2035,18 +2057,32 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 {streamNote && (
                   <div className="absolute inset-x-2 bottom-2 z-30 p-2 rounded-lg bg-slate-900/95 border border-slate-700 text-[11px] text-amber-200 leading-snug flex items-start gap-2">
                     <span className="flex-1 break-words">{streamNote}</span>
-                    {!isScrcpyMode && (
+                    {(!isScrcpyMode || videoFailed || decoderFallbackRef.current > 0) && (
                       <button
                         type="button"
                         onClick={() => {
                           setStreamNote('');
+                          recoveryRef.current = new StreamRecovery();
+                          decoderFallbackRef.current = 0;
+                          setVideoFailed(false);
+                          setRecoveryNonce((value) => value + 1);
                           const preferred = preferredStreamMode();
                           setStreamMode(preferred);
                           setLastActiveMode(preferred);
                         }}
                         className="shrink-0 px-2 py-1 rounded-md bg-emerald-600 text-white font-medium hover:bg-emerald-700"
                       >
-                        Retry
+                        Retry video
+                      </button>
+                    )}
+                    {videoFailed && isScrcpyMode && (
+                      <button type="button" onClick={() => {
+                        setVideoFailed(false);
+                        setStreamMode('fb-5');
+                        setLastActiveMode('fb-5');
+                        setStreamNote('Screenshot mode: swipes run after release; live dragging is unavailable.');
+                      }} className="shrink-0 px-2 py-1 rounded-md bg-slate-700 text-white">
+                        Use screenshots
                       </button>
                     )}
                   </div>
