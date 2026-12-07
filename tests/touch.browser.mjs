@@ -40,15 +40,24 @@ try {
       const React = (await import('${reactPath}')).default;
       const { createRoot } = (await import('${reactDomPath}')).default;
       window.__writes = []; window.__releases = []; window.__active = 0; window.__peak = 0; window.__blocked = false;
+      window.__liveSessions = 0; window.__peakSessions = 0; window.__blockDispose = false; window.__disposeWaiters = []; window.__blockStart = false; window.__startWaiters = [];
       window.__display = { size: null, density: null };
       window.__sessions = []; window.__failNext = 0; window.__commits = 0; window.__shell = [];
       window.__startSession = async (options) => {
         const { canvas, onResize } = options;
         window.__sessions.push(options); window.__latest = options;
         if (window.__failNext-- > 0) throw new Error('Simulated decoder failure');
-        const [w, h] = options.preset === 'native720' ? [720, 1560] : [720, 1600];
+        if (window.__blockStart) await new Promise(resolve => window.__startWaiters.push(resolve));
+        const [w, h] = options.preset === 'native720' ? [720, 1560] : options.preset === 'detail' ? [536, 1168] : [720, 1600];
         canvas.width = w; canvas.height = h; onResize(w, h);
-        return { decoder: {framesRendered: 1}, resumeAudio() {}, async dispose() {}, controller: {
+        window.__peakSessions = Math.max(window.__peakSessions, ++window.__liveSessions);
+        let disposePromise;
+        return { decoder: {framesRendered: 1}, resumeAudio() {}, dispose() {
+          return disposePromise ??= (async () => {
+            if (window.__blockDispose) await new Promise(resolve => window.__disposeWaiters.push(resolve));
+            window.__liveSessions--;
+          })();
+        }, controller: {
           async injectTouch(sample) {
             window.__writes.push(sample); window.__peak = Math.max(window.__peak, ++window.__active);
             if (window.__blocked) await new Promise(resolve => window.__releases.push(resolve));
@@ -176,6 +185,78 @@ try {
   assert.ok(await page.evaluate(() => window.__shell.includes('wm size 1080x1920')));
   assert.ok(await page.evaluate(() => window.__shell.includes('wm density 480')));
 
+  // Lower-load detail mode keeps native pixels, manual pin and original
+  // display restoration through all decoder attempts.
+  const detailStart = await page.evaluate(() => { window.__failNext = 2; return window.__sessions.length; });
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-detail');
+  await page.waitForFunction(n => window.__sessions.length === n + 3 && window.__liveSessions === 1, detailStart);
+  assert.deepEqual(await page.evaluate(n => window.__sessions.slice(n).map(s => s.preset), detailStart), ['detail', 'detail', 'detail']);
+  assert.deepEqual(await page.evaluate(() => window.__display), { size: '536x1168', density: '240' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('droidpocket_stream_quality')), 'scrcpy-detail');
+  const detailBounds = await canvas.boundingBox();
+  await page.evaluate(() => { window.__writes = []; });
+  await page.mouse.move(detailBounds.x + detailBounds.width / 2, detailBounds.y + detailBounds.height / 2);
+  await page.mouse.down();
+  await page.waitForFunction(() => window.__writes.length > 0);
+  await page.mouse.move(detailBounds.x + detailBounds.width / 2 + 3, detailBounds.y + detailBounds.height / 2);
+  await page.waitForFunction(() => window.__writes.some(s => s.action === 2));
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__writes.at(-1)?.action === 1);
+  const detailTouches = await page.evaluate(() => window.__writes);
+  assert.ok(Math.abs(detailTouches[0].pointerX - 268) <= 2 && Math.abs(detailTouches[0].pointerY - 584) <= 2);
+  assert.ok(detailTouches.some(s => s.action === 2 && s.pointerX > detailTouches[0].pointerX), 'small Detail drag reaches guest at native coordinates');
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20});
+  });
+  const beforeQuick = await page.evaluate(() => window.__shell.length);
+  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
+  await page.getByText('Quick stream report · read-only · no motion/CPU stress test', { exact: false }).waitFor();
+  await page.getByText('mean 20 fps', { exact: false }).waitFor();
+  assert.deepEqual(await page.evaluate(n => window.__shell.slice(n), beforeQuick), ['wm size', 'wm density'], 'default Doctor must not swipe or run CPU benchmarks');
+  assert.ok(await page.getByText('20 fps · 6 Mbps · maxSize=0', { exact: false }).count());
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.evaluate(() => window.__latest.onStats({fps: 0, rx: 0, skipped: 0, width: 536, height: 1168, kbps: 0, lagMs: 18831}));
+  await page.getByText('0 fps', { exact: true }).waitFor();
+  assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-detail');
+
+  // Visibility stops the encoder, not just painting. Returning recreates one
+  // session at the SAME selected quality. Android itself is not stopped.
+  const beforeHidden = await page.evaluate(() => window.__sessions.length);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, value: true}); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForFunction(() => window.__liveSessions === 0);
+  assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-detail');
+  assert.equal(await page.evaluate(() => window.__sessions.length), beforeHidden);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable: true, value: false}); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForFunction(n => window.__sessions.length > n && window.__liveSessions === 1, beforeHidden);
+  assert.equal(await page.evaluate(() => window.__latest.preset), 'detail');
+
+  // Make teardown slow. A replacement must wait, not run two guest encoders.
+  const beforeReplace = await page.evaluate(() => { window.__blockDispose = true; return window.__sessions.length; });
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-1080p');
+  await page.waitForFunction(() => window.__disposeWaiters.length === 1);
+  assert.equal(await page.evaluate(() => window.__sessions.length), beforeReplace);
+  assert.equal(await page.evaluate(() => window.__liveSessions), 1);
+  await page.evaluate(() => { window.__blockDispose = false; window.__disposeWaiters.shift()(); });
+  await page.waitForFunction(n => window.__sessions.length === n + 1 && window.__latest.preset === 'fhd', beforeReplace);
+  assert.equal(await page.evaluate(() => window.__peakSessions), 1);
+  assert.deepEqual(await page.evaluate(() => window.__display), { size: '1080x1920', density: '480' });
+  // Simulate a startup resolving late after React has cancelled it. Its new
+  // session must be disposed fully before the next quality is allowed to start.
+  const beforeLate = await page.evaluate(() => { window.__blockStart = true; return window.__sessions.length; });
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-fast');
+  await page.waitForFunction(() => window.__startWaiters.length === 1);
+  await page.evaluate(() => { window.__blockDispose = true; });
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-1080p');
+  assert.equal(await page.evaluate(() => window.__sessions.length), beforeLate + 1);
+  await page.evaluate(() => { window.__blockStart = false; window.__startWaiters.shift()(); });
+  await page.waitForFunction(() => window.__disposeWaiters.length === 1);
+  assert.equal(await page.evaluate(() => window.__sessions.length), beforeLate + 1);
+  await page.evaluate(() => { window.__blockDispose = false; window.__disposeWaiters.shift()(); });
+  await page.waitForFunction(n => window.__sessions.length === n + 2 && window.__latest.preset === 'fhd' && window.__liveSessions === 1, beforeLate);
+  assert.equal(await page.evaluate(() => window.__peakSessions), 1);
+  console.log('PASS Detail: pinned 3-attempt native panel, read-only quick report, visible 0-fps badge, hidden encoder suspension/resume, serialized slow teardown; peak live mock encoders = 1.');
+
   // Reversible native panel test through real component lifecycle. These are
   // mock guest commands, not measurements of an actual emulator's frame rate.
   const nativeStart = await page.evaluate(() => {
@@ -282,6 +363,7 @@ try {
   await page.goto(`${origin}/__touch-test?physical`);
   await page.waitForFunction(() => window.__sessions?.length > 0 && !document.body.innerText.includes('Starting stream'));
   assert.equal(await page.locator('option[value="scrcpy-native720"]').count(), 0);
+  assert.equal(await page.locator('option[value="scrcpy-detail"]').count(), 0);
   assert.ok(await page.evaluate(() => !window.__shell.some(c => /^wm (size|density) /.test(c))), 'physical phone must not receive panel mutations');
   assert.deepEqual(errors, []);
   console.log('PASS native720 cleanup: restore before Disconnect callback and on React unmount; physical-device selector excluded and no panel mutation.');

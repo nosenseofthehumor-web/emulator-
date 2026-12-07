@@ -63,7 +63,7 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'native720';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'native720' | 'detail';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
@@ -188,6 +188,12 @@ const PRESETS: Record<
     maxFps: 25,
     codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
+  detail: {
+    maxSize: 0,
+    videoBitRate: 6_000_000,
+    maxFps: 20,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
   native720: {
     maxSize: 0, // Native guest pixels, never a longest-side cap.
     videoBitRate: 8_000_000,
@@ -291,7 +297,8 @@ export type StreamPresetMode =
   | 'scrcpy-hd'
   | 'scrcpy-display'
   | 'scrcpy-1080p'
-  | 'scrcpy-native720';
+  | 'scrcpy-native720'
+  | 'scrcpy-detail';
 
 // Native720 is deliberately not persisted: this experiment needs explicit opt-in.
 const PRESET_MODES: StreamPresetMode[] = [
@@ -304,6 +311,7 @@ const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-hd',
   'scrcpy-display',
   'scrcpy-1080p',
+  'scrcpy-detail',
 ];
 
 /**
@@ -335,11 +343,16 @@ export function isCrispMode(mode: string): mode is CrispMode {
  */
 export const SHARP_PANEL = { size: '720x1600', density: '320' };
 
-/** Longest side the encoder is asked for by this preset; 0 means native. */
-export function presetAllowsDownsize(preset: ScrcpyPreset): boolean {
-  return preset !== 'native720';
+export function presetSettings(preset: ScrcpyPreset) {
+  return { ...PRESETS[preset], downsizeOnError: presetAllowsDownsize(preset) };
 }
 
+/** Native quality comparisons must fail visibly instead of silently resizing. */
+export function presetAllowsDownsize(preset: ScrcpyPreset): boolean {
+  return preset !== 'native720' && preset !== 'detail';
+}
+
+/** Longest side requested; 0 means native. */
 export function presetMaxSize(preset: ScrcpyPreset): number {
   return PRESETS[preset].maxSize;
 }
@@ -434,6 +447,7 @@ export function presetForMode(
     const rung = Math.max(0, Math.min(ladder.length - 1, Math.round(autoRung)));
     return ladder[rung].preset;
   }
+  if (mode === 'scrcpy-detail') return 'detail';
   if (mode === 'scrcpy-native720') return 'native720';
   if (isCrispMode(mode)) return 'crisp';
   if (mode === 'scrcpy-display' || mode === 'scrcpy-1080p') return 'fhd';

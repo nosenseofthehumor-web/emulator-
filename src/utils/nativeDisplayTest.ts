@@ -1,5 +1,7 @@
 import type { DisplayPanel } from './streamStability';
 
+// Multiples of eight avoid the predictable rounding of a 540x1170 capture.
+export const DETAIL_PANEL: DisplayPanel = { size: '536x1168', density: '240' };
 export const NATIVE_720_PANEL: DisplayPanel = { size: '720x1560', density: '300' };
 
 type Snapshot = { size: string | null; density: string | null };
@@ -74,14 +76,15 @@ export class NativeDisplayTest {
       if ((await this.shell('getprop ro.kernel.qemu')).trim() !== '1') {
         throw new Error('Native display test is emulator-only; no display changes applied.');
       }
+      const target = panel ?? NATIVE_720_PANEL;
       this.snapshot ??= await this.read();
       if (cancelled()) { await this.restore(); return; }
       try {
-        await this.shell(`wm size ${NATIVE_720_PANEL.size}`);
-        await this.shell(`wm density ${NATIVE_720_PANEL.density}`);
+        await this.shell(`wm size ${target.size}`);
+        await this.shell(`wm density ${target.density}`);
         const actual = await this.read();
-        if (actual.size !== NATIVE_720_PANEL.size || actual.density !== NATIVE_720_PANEL.density) {
-          throw new Error('Android did not apply 720×1560 at 300 dpi; native test not started.');
+        if (actual.size !== target.size || actual.density !== target.density) {
+          throw new Error(`Android did not apply ${target.size} at ${target.density} dpi; native stream not started.`);
         }
       } catch (error) {
         await this.restore();

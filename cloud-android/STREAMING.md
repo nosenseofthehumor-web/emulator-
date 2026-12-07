@@ -38,6 +38,57 @@ Doctor identifies this implementation as `stream-engine: live-canvas-3`.
   Full HD is 1080x1920 portrait / 1920x1080 on rotation, max 25 fps requested.
   This is a quality option, NOT a performance guarantee on CPU-only runners.
 
+## Lower-load Detail mode (recommended next comparison)
+
+The native720 field report showed a saturated host (97% busy) and stalled
+video. That does not isolate a single bottleneck, but is not evidence that
+requesting still more pixels/FPS will help.
+
+Choose **Detail · 536×1168 · up to 20 FPS (lower load)** on an emulator. It
+requests native H.264 at 6 Mbps, 20 FPS, with no longest-side cap and no silent
+encoder-error downsizing. Both dimensions are multiples of eight to avoid the
+predictable capture rounding of the originally proposed 540×1170 panel. This
+is approximately 55% less requested pixel throughput than 720×1560 at 25 FPS,
+not a guarantee of 55% less CPU usage or better live frame rate. Android still
+renders on the same software GPU. Verify actual decoded dimensions.
+
+Like the native720 experiment, this mode verifies the guest panel and restores
+its previous size/density on Pause/exit. No app data, login, system image,
+workflow or cache key is changed. Unlike the experiment, the manual Detail
+choice is remembered; other manually selected quality modes are not changed.
+Pause before reload/tab closure so restoration can complete while connected.
+
+### Reduce wasted encoder work
+
+- Startup and teardown now share a queue per ADB connection. Quality switches,
+  decoder recovery and cancelled startups wait for prior cleanup before starting
+  the replacement. Existing low-level scrcpy cleanup remains bounded/best-effort
+  if the transport itself fails; this cannot prove there are no orphan guest
+  processes on an inaccessible runner.
+- A hidden tab stops its video/audio session (or screenshot loop), not just its
+  canvas paints. Returning to the visible tab resumes the SAME selected quality
+  on a fresh canvas; it does not switch to Auto or change governor thresholds.
+  Android and its apps continue running. The display lease is retained while
+  hidden; Pause still releases it.
+- This is **not** a device-wide/cross-origin viewer lock. Two visible windows,
+  an older production client, or another browser can still run two streams.
+  Pause/close the other viewer before testing. No bridge upgrade/restart is
+  required for these frontend changes.
+
+### Measure without a stress test
+
+The default **Device diagnostics** button now opens **Quick stream report**.
+It reads existing presentation samples (up to 15 recent samples/15 seconds),
+requested encoder settings, and two plain read-only `wm` queries. It does not
+swipe, run the 400 MB throughput benchmark, sample CPU or restart apps. Scroll
+the scene yourself, then copy this report. A 0-FPS sample remains visible in
+the toolbar rather than hiding the FPS badge. Arrival drift with no new packets
+is explicitly labelled potentially stale, not continuous end-to-end latency.
+
+The previous heavy report remains available as **Motion / CPU test**. It adds
+load and injects gestures, so run it deliberately, not as a baseline of ordinary
+scrolling. Playback/network and game graphics diagnostics remain separate.
+
 ## Optional native 720×1560 experiment
 
 On a connected emulator, choose **Test · native 720×1560 · 25 FPS** in Stream
@@ -105,3 +156,9 @@ cloud bridge or on the user's browser/GPU. No emulator data is reset by them.
 The native720 tests additionally exercise rollback, late shell writes, repeated
 decoder attempts, pause/resume, screenshot exit, Disconnect-before-close,
 React unmount and physical-device exclusion, using a stateful mock guest.
+
+Detail/queue/quick-report tests cover reduced native encoder settings, strict
+display rollback, delayed encoder teardown, hidden-tab stop/resume at pinned
+quality, 3px touch movement at Detail dimensions, read-only report commands,
+0-FPS telemetry, stale drift and bounded shell-report timeouts. Browser guest
+transport is mocked; live runner quality remains to be measured.

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NativeDisplayTest, parseDisplaySnapshot } from '../src/utils/nativeDisplayTest';
+import { DETAIL_PANEL, NativeDisplayTest, parseDisplaySnapshot } from '../src/utils/nativeDisplayTest';
 import { withDeadline } from '../src/utils/asyncDeadline';
-import { presetForMode, presetMaxSize, presetAllowsDownsize, targetFpsForMode } from '../src/utils/scrcpyStream';
+import { presetForMode, presetMaxSize, presetAllowsDownsize, presetSettings, targetFpsForMode } from '../src/utils/scrcpyStream';
 
 function device(initialSize: string | null = '432x960', initialDensity: string | null = '192') {
   let size = initialSize, density = initialDensity;
@@ -125,4 +125,25 @@ test('physical devices are refused independently of the UI probe', async () => {
   const test = new NativeDisplayTest(async c => { commands.push(c); return '0'; });
   await assert.rejects(test.configure(true), /emulator-only/);
   assert.deepEqual(commands, ['getprop ro.kernel.qemu']);
+});
+
+test('Detail requests substantially fewer native pixels per second without a stream downscale', () => {
+  const cfg = presetSettings('detail');
+  assert.equal(presetForMode('scrcpy-detail', 0), 'detail');
+  assert.deepEqual(DETAIL_PANEL, { size: '536x1168', density: '240' });
+  assert.equal(cfg.maxSize, 0);
+  assert.equal(cfg.maxFps, 20);
+  assert.equal(cfg.videoBitRate, 6_000_000);
+  assert.equal(cfg.downsizeOnError, false);
+  assert.ok(536 * 1168 * cfg.maxFps < 720 * 1560 * 25 * 0.46);
+});
+
+test('Detail panel uses strict readback and restores original independent overrides', async () => {
+  const d = device(null, '192');
+  const controller = new NativeDisplayTest(d.shell);
+  await controller.configure(true, DETAIL_PANEL);
+  assert.deepEqual(d.state(), { size: '536x1168', density: '240' });
+  await controller.configure(true, DETAIL_PANEL);
+  await controller.release();
+  assert.deepEqual(d.state(), { size: null, density: '192' });
 });
