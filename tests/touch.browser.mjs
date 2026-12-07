@@ -41,6 +41,7 @@ try {
       const { createRoot } = (await import('${reactDomPath}')).default;
       window.__writes = []; window.__releases = []; window.__active = 0; window.__peak = 0; window.__blocked = false;
       window.__liveSessions = 0; window.__peakSessions = 0; window.__blockDispose = false; window.__disposeWaiters = []; window.__blockStart = false; window.__startWaiters = [];
+      window.__presentationModes = []; window.__interactions = [];
       window.__display = { size: null, density: null };
       window.__sessions = []; window.__failNext = 0; window.__commits = 0; window.__shell = [];
       window.__startSession = async (options) => {
@@ -52,7 +53,7 @@ try {
         canvas.width = w; canvas.height = h; onResize(w, h);
         window.__peakSessions = Math.max(window.__peakSessions, ++window.__liveSessions);
         let disposePromise;
-        return { decoder: {framesRendered: 1}, resumeAudio() {}, dispose() {
+        return { decoder: {framesRendered: 1}, resumeAudio() {}, setPresentationMode(mode) { window.__presentationModes.push(mode); }, interact(active) { window.__interactions.push(active); }, dispose() {
           return disposePromise ??= (async () => {
             if (window.__blockDispose) await new Promise(resolve => window.__disposeWaiters.push(resolve));
             window.__liveSessions--;
@@ -69,7 +70,13 @@ try {
       const noop = () => {};
       const adb = { async framebuffer() { throw new Error('Mock screenshot unavailable'); }, subprocess: { noneProtocol: { async spawnWaitText(command) {
         window.__shell.push(command);
-        if (command === 'getprop ro.kernel.qemu') return location.search.includes('physical') ? '0' : '1';
+        if (command === 'getprop ro.kernel.qemu') {
+          if (location.search.includes('slowprobe') && !window.__didBlockProbe) {
+            window.__didBlockProbe = true;
+            await new Promise(resolve => { window.__probeWaiter = resolve; });
+          }
+          return location.search.includes('physical') ? '0' : '1';
+        }
         if (command === 'wm size') return 'Physical size: 360x800' + (window.__display.size ? String.fromCharCode(10) + 'Override size: ' + window.__display.size : '');
         if (command === 'wm density') return 'Physical density: 160' + (window.__display.density ? String.fromCharCode(10) + 'Override density: ' + window.__display.density : '');
         if (command.startsWith('wm size ')) window.__display.size = command.slice(8) === 'reset' ? null : command.slice(8);
@@ -193,6 +200,11 @@ try {
   assert.deepEqual(await page.evaluate(n => window.__sessions.slice(n).map(s => s.preset), detailStart), ['detail', 'detail', 'detail']);
   assert.deepEqual(await page.evaluate(() => window.__display), { size: '536x1168', density: '240' });
   assert.equal(await page.evaluate(() => localStorage.getItem('droidpocket_stream_quality')), 'scrcpy-detail');
+  const beforePresentation = await page.evaluate(() => window.__sessions.length);
+  await page.locator('select[aria-label="Presentation mode"]').selectOption('playback');
+  await page.waitForFunction(() => window.__presentationModes.at(-1) === 'playback');
+  assert.equal(await page.evaluate(() => window.__sessions.length), beforePresentation, 'presentation switch must not restart guest encoder');
+  assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-detail');
   const detailBounds = await canvas.boundingBox();
   await page.evaluate(() => { window.__writes = []; });
   await page.mouse.move(detailBounds.x + detailBounds.width / 2, detailBounds.y + detailBounds.height / 2);
@@ -214,6 +226,8 @@ try {
       window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20, pipeline: probe.sample(0, 'prefer-hardware')});
     }
   });
+  assert.deepEqual(await page.evaluate(() => window.__interactions.slice(-2)), [true, false], 'touch temporarily bypasses playout delay');
+  await page.locator('select[aria-label="Presentation mode"]').selectOption('live');
   const beforeQuick = await page.evaluate(() => window.__shell.length);
   await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
   await page.getByText('Quick stream report · read-only · no motion/CPU stress test', { exact: false }).waitFor();
@@ -311,6 +325,30 @@ try {
   assert.ok(decodeBurst.presented > 0);
   console.log('PASS bounded native H.264 burst: all reference-dependent frames decoded, PTS preserved, native submission queue <=3; decoded screenshots also validated.');
 
+  const paced = await page.evaluate(async fixture => {
+    const { runPacedVideo } = await import('/tests/videoHarness.ts');
+    return runPacedVideo(fixture);
+  }, fixtures[0]);
+  assert.equal(paced.decoded, 3); assert.equal(paced.dropped, 0); assert.equal(paced.queued, 0);
+  assert.ok(paced.paints[1] - paced.paints[0] >= 25 && paced.paints[2] - paced.paints[1] >= 25, 'real compressed arrival burst must be paced, not painted as a burst');
+  const audioSmoke = await page.evaluate(async () => (await import('/tests/videoHarness.ts')).runAudioPlayoutSmoke());
+  assert.equal(audioSmoke.videoTarget, 120); assert.equal(audioSmoke.before, 0);
+  assert.equal(audioSmoke.during, 0.5); assert.equal(audioSmoke.second, 0.25); assert.equal(audioSmoke.after, 0);
+  const heartbeat = await page.evaluate(async () => {
+    const { PipelineProbe } = await import('/src/utils/pipelineProbe.ts');
+    const { observeBrowserScheduling } = await import('/src/utils/browserScheduling.ts');
+    const probe = new PipelineProbe(), stop = observeBrowserScheduling(probe);
+    try {
+      await new Promise(r => setTimeout(r, 120));
+      const until = performance.now() + 200;
+      while (performance.now() < until) {} // Controlled local browser stall, no Android connection.
+      await new Promise(r => setTimeout(r, 150));
+      return probe.sample(0, 'no-preference').browserDelayMs.max;
+    } finally { stop(); }
+  });
+  assert.ok(heartbeat >= 80, 'passive heartbeat must expose local scheduling stalls');
+  console.log('PASS playback: real H.264 burst presents at spaced PTS; native offline WebAudio aligns to shared 120ms clock; passive heartbeat detects a controlled local stall.');
+
   const burst = await page.evaluate(async () => {
     const { runPresentationBurst } = await import('/tests/videoHarness.ts');
     return runPresentationBurst();
@@ -377,6 +415,19 @@ try {
   await page.waitForFunction(() => window.__display.size === '720x1560');
   await page.evaluate(() => window.__root.unmount());
   await page.waitForFunction(expected => JSON.stringify(window.__display) === JSON.stringify(expected), beforeDisconnect);
+  await page.evaluate(() => localStorage.setItem('droidpocket_stream_quality', 'scrcpy-detail'));
+  await page.goto(`${origin}/__touch-test?slowprobe`);
+  await page.waitForFunction(() => typeof window.__probeWaiter === 'function');
+  assert.equal(await page.evaluate(() => window.__sessions.length), 0);
+  assert.ok(!(await page.locator('body').innerText()).includes('Live video unavailable'), 'pending emulator probe is not a startup failure');
+  await page.evaluate(() => window.__probeWaiter());
+  await page.waitForFunction(() => window.__liveSessions === 1 && window.__latest.preset === 'detail');
+  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
+  await page.getByText('wm density: Physical density: 160', { exact: false }).waitFor();
+  assert.equal(await page.getByText('last-video-error:', { exact: false }).count(), 0, 'successful startup clears stale errors');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Pause stream', exact: true }).click();
+  await page.evaluate(() => localStorage.setItem('droidpocket_stream_quality', 'scrcpy-auto'));
   await page.goto(`${origin}/__touch-test?physical`);
   await page.waitForFunction(() => window.__sessions?.length > 0 && !document.body.innerText.includes('Starting stream'));
   assert.equal(await page.locator('option[value="scrcpy-native720"]').count(), 0);

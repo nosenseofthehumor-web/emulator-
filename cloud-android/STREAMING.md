@@ -3,7 +3,7 @@
 The browser uses scrcpy H.264, WebCodecs and direct VideoFrame-to-2D-canvas
 presentation. Decode acceleration remains a browser decision. Rendering Android
 itself still happens on the remote emulator; this does not add a cloud GPU.
-Doctor identifies this implementation as `stream-engine: live-canvas-4`.
+Doctor identifies this implementation as `stream-engine: live-canvas-5`.
 
 - First-frame readiness requires a completed draw, not metadata alone.
 - Startup attempts use hardware-preferred decoding, browser-selected decoding
@@ -37,6 +37,65 @@ Doctor identifies this implementation as `stream-engine: live-canvas-4`.
 - Display fit/FHD change the emulator's rendered panel (never a physical phone).
   Full HD is 1080x1920 portrait / 1920x1080 on rotation, max 25 fps requested.
   This is a quality option, NOT a performance guarantee on CPU-only runners.
+
+## Live canvas 5: optional paced playback
+
+Beside Stream quality, **Presentation mode** now offers:
+
+- **Live · low latency** (default each page load): existing latest-frame RAF
+  rendering; no added video buffer.
+- **Playback · paced +120 ms**: a small decoded-frame jitter buffer, scheduled by
+  guest PTS against a shared browser clock. It changes presentation, NOT encoder
+  FPS/bitrate/resolution, guest display, apps, cache or runner configuration.
+  Switching presentation does not restart the scrcpy encoder.
+
+Playback targets 120 ms of additional playout delay. Up to six decoded frames
+and a maximum 250 ms queued PTS span are retained. On each display tick, only
+one frame is painted; expired history is closed instead of replayed as a burst.
+A video deadline >150 ms overdue or >400 ms ahead reanchors the shared clock and
+clears old audio/video scheduling. Those are safety bounds, not a guarantee of
+constant 120 ms glass-to-glass latency. A 685 ms upstream delivery hole will
+still be visible. No interpolation or synthetic frames are generated, and the
+20-FPS Detail preset remains a 20-FPS request.
+
+Pointer Down flushes pending playout and uses the live presenter throughout the
+hold. Up/Cancel, scrolling and navigation keys keep low latency for another
+400 ms; incoming frames then re-establish the buffered timeline automatically.
+The presentation selector stays on Playback during this temporary bypass. Lost
+capture/cancellation releases the hold too. Screenshots and input coordinates
+still use native decoded/canvas dimensions. Manual quality stays pinned.
+
+When audio is enabled, Opus output and PCM buffers use guest packet PTS on the
+same mapping as video. AudioContext output latency is compensated when the
+browser reports it (bounded to 100 ms). Already scheduled audio nodes are
+stopped on touch, mode change, codec reset/resync or disposal so they cannot
+continue playing an old buffered epoch. Audio cannot repeatedly reanchor the
+video clock; late/out-of-window chunks are dropped, and scheduling is bounded
+to 450 ms ahead / 32 sources. Missing audio PTS uses arrival-based delay instead
+of assuming a synthetic zero timestamp matches the video epoch. This is best-
+effort sync, not measured lip-sync: guest timestamp compatibility and real audio
+output latency still require validation on the actual runner/browser. If packet
+PTS epochs are incompatible, audio may be dropped in Playback; Live remains an
+immediate fallback. Android sound/audio settings are never changed.
+
+The Quick report identifies selected presentation, current target buffer (0
+while touch bypasses), queued decoded frames and resync count. Canvas wait now
+explicitly includes intentional playout buffering. A passive 100 ms browser
+heartbeat records local scheduling lateness and recent maxima, excluding hidden
+periods. It adds no host/guest probes or network traffic, and is cancelled on
+session teardown. This can expose local callback stalls but cannot by itself
+identify network vs bridge vs Android delays. There is no new bridge-side timing
+endpoint in this revision.
+
+Native-mode startup waits for the asynchronous device-type probe instead of
+recording a false failure while the emulator is still unknown. Successful video
+startup clears stale stream errors. Physical devices still cannot enter native
+panel modes.
+
+Test: use one viewer, keep your existing Detail/audio/sharpening settings,
+select Playback, play the same scene, then copy the default Quick report. Verify
+`live-canvas-5` and `presentation: playback`. Pause before closing/reloading to
+restore display overrides; presentation defaults back to Live on reload.
 
 ## Live canvas 4: decoder submission and stage timing
 
@@ -77,8 +136,9 @@ Quick stream report now includes source PTS gaps, browser input gaps after ADB
 demux, native submit-to-output time, submission wait, output gaps, canvas RAF
 wait, draw submission cost, and presented-frame gaps. Timings show mean/p95/max
 for the latest sample plus stage maxima over recent samples. Arrays are bounded
-to 120 observations per stage and reset at each stats sample; collection adds
-no interval, network call, motion test or CPU benchmark. A zero summary means no
+to 120 observations per stage and reset at each stats sample; the core timing collector adds
+no interval, network call, motion test or CPU benchmark. Version 5 separately
+adds the passive browser-only scheduling heartbeat described above. A zero summary means no
 observations or sub-ms values, not proof that an idle stage is fast.
 
 Important limits: input timing includes local scheduling/backpressure, not just
@@ -219,3 +279,13 @@ cancellation/error/timeout, and bounded timing histories. Real Chromium tests
 decode 54 paced H.264 frames and an additional 6-frame compressed burst with
 native WebCodecs, validate screenshots, and assert submission queue <=3.
 These real decoder tests do not use a cloud Android transport.
+
+Paced-playback validation adds deterministic tests for PTS-spaced bursts,
+frame-count/span bounds, large-stall reanchors, touch cooldown, exact resource
+cleanup, audio PTS scheduling/cancellation, raw timestamp fallback and passive
+heartbeat disposal. Chromium additionally decodes three compressed H.264 frames
+arriving as a burst and verifies spaced presentation, renders two AudioBuffers
+through a real offline WebAudio graph at the shared 120 ms timeline, and checks
+UI mode switches do not start another encoder. Delayed emulator detection is
+covered without false/stale errors. These are controlled tests, not proof of
+smooth cloud YouTube or real-device lip-sync.

@@ -125,3 +125,44 @@ export async function runDecodeBurst(fixture: Fixture) {
     return { timestamps, sample: probe.sample(decoder.queueSize, 'prefer-software'), presented: renderer.framesPresented };
   } finally { renderer.dispose(); decoder.dispose(); writer.releaseLock(); }
 }
+
+/** Real compressed frames arriving together, preserved as three paced paints. */
+export async function runPacedVideo(fixture: Fixture) {
+  const { PlayoutClock } = await import('../src/utils/playoutClock');
+  const clock = new PlayoutClock('playback');
+  const canvas = document.createElement('canvas');
+  const paints: number[] = [];
+  let failure: unknown;
+  const renderer = new CanvasVideoRenderer(canvas, { clock, onPresented: t => paints.push(t.at), onError: e => { failure = e; } });
+  const decoder = new LiveVideoDecoder({ codec: ScrcpyVideoCodecId.H264, hardwareAcceleration: 'prefer-software', renderer, onError: e => { failure = e; } });
+  const writer = decoder.writable.getWriter();
+  try {
+    await writer.write({ type: 'configuration', data: bytes(fixture.configuration) });
+    for (let i = 0; i < 3; i++) await writer.write({ type: 'data', data: bytes(fixture.packets[i]), keyframe: i === 0, pts: BigInt(i * 50000) });
+    const deadline = performance.now() + 8000;
+    while (paints.length < 3) {
+      if (failure) throw failure;
+      if (performance.now() > deadline) throw new Error('Paced H.264 burst did not present all three frames');
+      await nextPaint();
+    }
+    return { paints, decoded: decoder.framesRendered, dropped: renderer.framesCoalesced, queued: renderer.bufferedFrames };
+  } finally { renderer.dispose(); decoder.dispose(); clock.dispose(); writer.releaseLock(); }
+}
+
+/** Native WebAudio graph rendered offline: no speakers or autoplay permission. */
+export async function runAudioPlayoutSmoke() {
+  const { AudioPlayout } = await import('../src/utils/audioPlayout');
+  const { PlayoutClock } = await import('../src/utils/playoutClock');
+  const context = new OfflineAudioContext(2, 24000, 48000);
+  const clock = new PlayoutClock('playback', () => 0);
+  const player = new AudioPlayout(context as unknown as AudioContext, context.destination, clock, () => 0);
+  try {
+    const buffer = context.createBuffer(2, 960, 48000);
+    buffer.getChannelData(0).fill(0.5);
+    buffer.getChannelData(1).fill(0.25);
+    const videoTarget = clock.target(1000000);
+    player.schedule(buffer, 1000000); player.schedule(buffer, 1020000);
+    const audio = await context.startRendering();
+    return { videoTarget, before: audio.getChannelData(0)[4800], during: audio.getChannelData(0)[6000], second: audio.getChannelData(1)[7000], after: audio.getChannelData(0)[9000] };
+  } finally { player.dispose(); clock.dispose(); }
+}

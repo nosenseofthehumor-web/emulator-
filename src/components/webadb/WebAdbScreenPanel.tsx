@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import { collectQuickStreamDiagnostics, type PresentedSample } from '../../utils/quickStreamDiagnostics';
+import type { PresentationMode } from '../../utils/playoutClock';
 import { streamWorkFor } from '../../utils/streamWorkQueue';
 import { DETAIL_PANEL, NATIVE_720_PANEL, nativeDisplayFor } from '../../utils/nativeDisplayTest';
 import { withDeadline } from '../../utils/asyncDeadline';
@@ -209,6 +210,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     isScrcpyWebCodecsSupported() ? preferredStreamMode() : 'fb-5'
   );
   const [viewerHidden, setViewerHidden] = useState(() => document.hidden);
+  const [presentationMode, setPresentationMode] = useState<PresentationMode>('live');
+  const presentationModeRef = useRef(presentationMode);
+  presentationModeRef.current = presentationMode;
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
@@ -220,7 +224,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const recoveryRef = useRef(new StreamRecovery());
   const decoderFallbackRef = useRef(0);
   const lastStreamErrorRef = useRef('');
-  const [isEmulator, setIsEmulator] = useState(false);
+  const [emulatorProbe, setEmulatorProbe] = useState<{ device: Adb | null; known: boolean; emulator: boolean }>({ device: null, known: false, emulator: false });
+  const deviceTypeKnown = emulatorProbe.device === adb && emulatorProbe.known;
+  const isEmulator = deviceTypeKnown && emulatorProbe.emulator;
   const [displayTarget, setDisplayTarget] = useState(() => displayPanel(
     window.screen.width, window.screen.height, window.devicePixelRatio,
   ));
@@ -368,21 +374,26 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!adb) return;
     let cancelled = false;
-    setIsEmulator(false);
+    setEmulatorProbe({ device: adb, known: false, emulator: false });
     void withDeadline(runAdbShell(adb, 'getprop ro.kernel.qemu'), 5000, 'Device type probe timed out.')
       .then((value) => {
         if (!cancelled) {
-          setIsEmulator(value.trim() === '1');
+          setEmulatorProbe({ device: adb, known: true, emulator: value.trim() === '1' });
           setLadder(autoLadder(value.trim() === '1'));
         }
       })
       .catch(() => {
-        if (!cancelled) setLadder(AUTO_LADDER_CAPPED);
+        if (!cancelled) {
+          setEmulatorProbe({ device: adb, known: true, emulator: false });
+          setLadder(AUTO_LADDER_CAPPED);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [adb]);
+
+  useEffect(() => { scrcpySessionRef.current?.setPresentationMode?.(presentationMode); }, [presentationMode]);
 
   // This lease spans decoder retries/audio changes, but ends on leaving the
   // experiment, pausing, changing device or unmounting. All display mutations
@@ -511,6 +522,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         // Native test is strict: do not claim success if Android rejects the
         // panel, and never touch physical phones. Other modes keep best effort.
         const native = streamMode === 'scrcpy-native720' || streamMode === 'scrcpy-detail';
+        if (native && !deviceTypeKnown) {
+          setStreamNote('Checking emulator device type…');
+          return;
+        }
         if (native && !isEmulator) {
           stopVideo('Native detail modes require a confirmed emulator.');
           return;
@@ -545,6 +560,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             canvas,
             preset: attempt.preset,
             audio: attempt.audio,
+            presentationMode: presentationModeRef.current,
             lowLatencyCodecOpts: attempt.lowLatencyCodecOpts,
             onResize: (w, h) => {
               if (!cancelled) setFrameSize((prev) => prev.w === w && prev.h === h ? prev : { w, h });
@@ -579,7 +595,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             await session.dispose();
             return;
           }
+          session.setPresentationMode?.(presentationModeRef.current);
           scrcpySessionRef.current = session;
+          lastStreamErrorRef.current = '';
           // Warm-up starts at the first drawn frame, not before a potentially
           // long server upload/codec startup. Recovery gets a new warm-up too.
           governorRef.current?.restart(autoRung, performance.now());
@@ -648,7 +666,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, displayTarget, viewerHidden]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, deviceTypeKnown, displayTarget, viewerHidden]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -956,7 +974,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         (command) => runAdbShell(adb, command),
         [
           `stream-engine: ${STREAM_ENGINE_VERSION} · sharpening ${sharpenEnabled ? 'on' : 'off'} · audio ${audioEnabled ? 'on' : 'off'}`,
-          `stream: ${mode} · ${viewerHidden ? 'viewer hidden / suspended' : 'viewer visible'} · ${scrcpySessionRef.current ? 'session active' : 'no active video session'}`,
+          `stream: ${mode} · presentation ${presentationModeRef.current} · ${viewerHidden ? 'viewer hidden / suspended' : 'viewer visible'} · ${scrcpySessionRef.current ? 'session active' : 'no active video session'}`,
           ...(mode.startsWith('scrcpy-') ? [`requested: ${cfg.maxFps} fps · ${cfg.videoBitRate / 1000000} Mbps · maxSize=${cfg.maxSize} · encoder-error downsizing ${cfg.downsizeOnError ? 'allowed' : 'disabled'}`] : []),
           ...(lastStreamErrorRef.current ? [`last-video-error: ${lastStreamErrorRef.current}`] : []),
           'scope: this viewer only; other browsers/origins may still have their own encoder',
@@ -1185,6 +1203,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
+      scrcpySessionRef.current?.interact?.(false);
       const pt = toDeviceCoords(e.clientX, e.clientY);
       const mult = e.deltaMode === 1 ? 36 : e.deltaMode === 2 ? 320 : 1;
       const normDx = e.deltaX * mult;
@@ -1286,6 +1305,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (!e.isPrimary || pointerDownRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     canvasRef.current?.focus();
+    scrcpySessionRef.current?.interact?.(true);
     scrcpySessionRef.current?.resumeAudio();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -1329,6 +1349,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const handlePointerUp = async (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!adb || !pointerDownRef.current || pointerDownRef.current.pointerId !== e.pointerId) return;
     const start = pointerDownRef.current;
+    scrcpySessionRef.current?.interact?.(false);
     pointerDownRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1366,6 +1387,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const down = pointerDownRef.current;
     if (!down || down.pointerId !== e.pointerId) return;
+    scrcpySessionRef.current?.interact?.(false);
     const last = lastSentPointRef.current ?? { x: Math.round(down.x), y: Math.round(down.y) };
     getTouchQueue()?.push({ action: 'cancel', ...last });
     pointerDownRef.current = null;
@@ -1375,6 +1397,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
   const handleKey = async (keyCode: number) => {
     if (!adb) return;
+    scrcpySessionRef.current?.interact?.(false);
     const controller = scrcpySessionRef.current?.controller;
     if (controller) {
       const code = keyCode as AndroidKeyCode;
@@ -1421,6 +1444,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
     if (e.key.length === 1) {
       e.preventDefault();
+      scrcpySessionRef.current?.interact?.(false);
       const controller = scrcpySessionRef.current?.controller;
       if (controller) {
         await controller.injectText(e.key);
@@ -1435,6 +1459,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     e.preventDefault();
     if (!adb || !textInput.trim()) return;
     const val = textInput;
+    scrcpySessionRef.current?.interact?.(false);
     setTextInput('');
     const controller = scrcpySessionRef.current?.controller;
     if (controller) {
@@ -1489,7 +1514,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       <div
         className={
           wholeScreen
-            ? 'h-11 px-4 bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-between gap-3 shrink-0'
+            ? 'min-h-11 py-1 px-3 bg-slate-950/90 border-b border-slate-800/80 flex flex-wrap gap-1 items-center justify-between gap-3 shrink-0'
             : 'w-full flex flex-wrap items-center justify-between gap-2 mb-3 px-1'
         }
       >
@@ -1508,7 +1533,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         </div>
 
         {adb && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap justify-end items-center gap-1.5 min-w-0 max-w-full">
             {isScrcpyMode && streamStats && (
               <span
                 title={`Presented ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames not presented (includes intentional coalescing) · ${streamStats.kbps} kbit/s · ${streamStats.rx > 0 ? `${Math.round(streamStats.lagMs)} ms arrival drift` : 'no new packets · drift may be stale'}${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
@@ -1630,6 +1655,16 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               <option value="fb-5">Capture · 5 FPS</option>
               <option value="paused">Paused</option>
             </select>
+
+            {isScrcpyMode && (
+              <select aria-label="Presentation mode" value={presentationMode}
+                title="Playback buffers about 120 ms to pace video/audio. Touch temporarily switches to low latency. Does not change quality or FPS."
+                onChange={e => setPresentationMode(e.target.value as PresentationMode)}
+                className="px-2 py-1 rounded-lg text-xs font-mono border bg-slate-900 border-slate-700 text-slate-200">
+                <option value="live">Live · low latency</option>
+                <option value="playback">Playback · paced +120 ms</option>
+              </select>
+            )}
 
             {isScrcpyMode && (
               <button

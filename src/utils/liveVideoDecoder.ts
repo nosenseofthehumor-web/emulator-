@@ -52,7 +52,8 @@ export class LiveVideoDecoder {
           this.capture?.close();
           this.capture = frame.clone();
           // Renderer clones once and retains only the latest frame until RAF.
-          options.renderer.draw(frame);
+          const sourcePts = this.ptsOrigin === undefined ? undefined : Number(this.ptsOrigin) + frame.timestamp;
+          options.renderer.draw(frame, sourcePts);
         } catch (error) { this.fail(error); }
         finally { frame.close(); }
       },
@@ -128,6 +129,7 @@ export class LiveVideoDecoder {
       this.configuration = packet.data.slice();
       // Only codec reconfiguration resets the decoder. An ordinary keyframe
       // must not discard already queued frames every keyframe interval.
+      this.options.renderer.reset?.();
       this.native.reset();
       this.submitted.clear();
       this.capture?.close(); this.capture = undefined;

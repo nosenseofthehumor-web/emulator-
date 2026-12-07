@@ -3,6 +3,8 @@ import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
 import { CanvasVideoRenderer } from './videoRenderer';
 import { LiveVideoDecoder } from './liveVideoDecoder';
+import { PlayoutClock, type PresentationMode } from './playoutClock';
+import { observeBrowserScheduling } from './browserScheduling';
 import { PipelineProbe, type PipelineSample } from './pipelineProbe';
 import { StreamClock } from './streamClock';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
@@ -23,7 +25,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-4';
+export const STREAM_ENGINE_VERSION = 'live-canvas-5';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -59,6 +61,8 @@ export interface ScrcpySession {
   controller: ScrcpyControlMessageWriter | undefined;
   /** Call from a click/touch so the browser allows sound to start. */
   resumeAudio: () => void;
+  setPresentationMode: (mode: PresentationMode) => void;
+  interact: (active: boolean) => void;
   dispose: () => Promise<void>;
 }
 
@@ -74,6 +78,7 @@ export interface StartScrcpyOptions {
   preset: ScrcpyPreset;
   /** Forward phone audio to the browser (uses 64 kbps Opus when supported). */
   audio?: boolean;
+  presentationMode?: PresentationMode;
   /** Optional low-latency MediaFormat codec options. */
   lowLatencyCodecOpts?: boolean;
   onResize: (width: number, height: number) => void;
@@ -486,6 +491,7 @@ export async function startScrcpySession({
   canvas,
   preset,
   audio = false,
+  presentationMode = 'live',
   lowLatencyCodecOpts = true,
   onResize,
   onError,
@@ -545,6 +551,8 @@ export async function startScrcpySession({
   let lagMs = 0;
   const clock = new StreamClock();
   const probe = new PipelineProbe();
+  const playoutClock = new PlayoutClock(presentationMode);
+  const stopSchedulingProbe = observeBrowserScheduling(probe);
   let serverLog = '';
   let disposed = false;
   let audioPlayer: ScrcpyAudioPlayer | null = null;
@@ -594,6 +602,7 @@ export async function startScrcpySession({
       },
       onError: failStream,
       onCoalesced: () => probe.coalesce(),
+      clock: playoutClock,
     });
     const liveRenderer = renderer;
     decoder = new LiveVideoDecoder({
@@ -660,7 +669,9 @@ export async function startScrcpySession({
           height: decoder?.height ?? 0,
           kbps,
           lagMs,
-          pipeline: probe.sample(decoder?.queueSize ?? 0, decoderAcceleration),
+          pipeline: { ...probe.sample(decoder?.queueSize ?? 0, decoderAcceleration),
+            presentation: playoutClock.mode, bufferMs: playoutClock.isBuffered() ? playoutClock.bufferMs : 0,
+            bufferedFrames: liveRenderer.bufferedFrames, resyncs: playoutClock.resyncs },
         });
       }, 1000);
     }
@@ -669,7 +680,7 @@ export async function startScrcpySession({
       void client.audioStream
         .then((meta) => {
           if (disposed) return;
-          audioPlayer = playScrcpyAudio(meta);
+          audioPlayer = playScrcpyAudio(meta, playoutClock);
         })
         .catch(() => {
           // Audio is optional; video keeps working without it
@@ -723,6 +734,8 @@ export async function startScrcpySession({
       get framesPresented() { return liveRenderer.framesPresented; },
       controller: liveClient.controller,
       resumeAudio: () => audioPlayer?.resume(),
+      setPresentationMode: (mode) => playoutClock.setMode(mode),
+      interact: (active) => playoutClock.interact(active),
       dispose: async () => {
         if (disposed) return;
         disposed = true;
@@ -731,6 +744,8 @@ export async function startScrcpySession({
         startup.abort();
         if (statsTimer) clearInterval(statsTimer);
         audioPlayer?.dispose();
+        stopSchedulingProbe();
+        playoutClock.dispose();
         liveRemoveResize();
         liveRenderer.dispose();
         try {
@@ -749,6 +764,8 @@ export async function startScrcpySession({
     disposed = true;
     frameGate?.dispose();
     disposeAudio();
+    stopSchedulingProbe();
+    playoutClock.dispose();
     clearTimeout(startupTimer);
     signal?.removeEventListener('abort', cancelStartup);
     startup.abort();

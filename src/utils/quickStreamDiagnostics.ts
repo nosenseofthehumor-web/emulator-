@@ -30,16 +30,18 @@ export async function collectQuickStreamDiagnostics(
     lines.push(`recent: ${recent.length} samples within 15s · mean ${mean('fps')} fps · min ${Math.min(...recent.map(s => s.fps))} / max ${Math.max(...recent.map(s => s.fps))} fps · mean ${mean('kbps')} kbps / ${mean('rx')} pkt/s`);
     if (last.pipeline) {
       const p = last.pipeline;
+      lines.push(`presentation: ${p.presentation ?? 'live'} · target buffer ${p.bufferMs ?? 0} ms · queued decoded frames ${p.bufferedFrames ?? 0}/6 · clock resyncs ${p.resyncs ?? 0}`);
       const timing = (v: TimingSummary) => `${v.mean}/${v.p95}/${v.max}`;
       lines.push(`pipeline: ${p.decoder} preference (not proof of hardware decoding) · ${p.decoded} decoded frames in last sample · ${p.coalesced} coalesced before paint · decode submission queue ${p.queueNow} / peak ${p.queuePeak} (bound 3)`);
       lines.push('timings: mean/p95/max ms · last sample only · zero means no observations or sub-ms');
       lines.push(`source PTS gap: ${timing(p.sourceGap)} · browser input gap: ${timing(p.inputGap)}`);
       lines.push(`decode submit→output: ${timing(p.decodeMs)} · submission backpressure: ${timing(p.decodeWaitMs)} · decoder output gap: ${timing(p.outputGap)}`);
-      lines.push(`canvas wait: ${timing(p.presentWaitMs)} · draw submission cost: ${timing(p.drawMs)} · presented gap: ${timing(p.presentGap)}`);
+      lines.push(`canvas wait (includes configured playback buffer): ${timing(p.presentWaitMs)} · draw submission cost: ${timing(p.drawMs)} · presented gap: ${timing(p.presentGap)}`);
+      lines.push(`browser scheduling delay (100 ms heartbeat): ${timing(p.browserDelayMs)} ms · includes local JS/OS scheduling, not remote latency`);
       lines.push('scope: browser input is after ADB demux and may include local backpressure; draw cost is not GPU completion; source gaps are encoder timestamps, not app-produced FPS');
       const stages = recent.flatMap(s => s.pipeline ? [s.pipeline] : []);
-      const worst = (key: 'sourceGap' | 'inputGap' | 'decodeMs' | 'outputGap' | 'presentWaitMs' | 'presentGap') => Math.max(...stages.map(s => s[key].max));
-      lines.push(`recent stage maxima (ms): source gap ${worst('sourceGap')} · input gap ${worst('inputGap')} · decode ${worst('decodeMs')} · output gap ${worst('outputGap')} · canvas wait ${worst('presentWaitMs')} · presented gap ${worst('presentGap')}`);
+      const worst = (key: 'sourceGap' | 'inputGap' | 'decodeMs' | 'outputGap' | 'presentWaitMs' | 'presentGap' | 'browserDelayMs') => Math.max(...stages.map(s => s[key].max));
+      lines.push(`recent stage maxima (ms): source gap ${worst('sourceGap')} · input gap ${worst('inputGap')} · decode ${worst('decodeMs')} · output gap ${worst('outputGap')} · canvas wait ${worst('presentWaitMs')} · presented gap ${worst('presentGap')} · browser scheduling ${worst('browserDelayMs')}`);
     }
     lines.push(last.rx > 0 ? `arrival drift: ${Math.round(last.lagMs)} ms (not end-to-end latency)`
       : `arrival drift: unavailable without new packets (last value ${Math.round(last.lagMs)} ms may be stale); idle screen or stalled delivery, not distinguished`);

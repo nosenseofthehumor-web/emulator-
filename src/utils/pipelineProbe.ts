@@ -8,6 +8,11 @@ export interface PipelineSample {
   presentGap: TimingSummary;
   presentWaitMs: TimingSummary;
   drawMs: TimingSummary;
+  browserDelayMs: TimingSummary;
+  presentation?: 'live' | 'playback';
+  bufferMs?: number;
+  bufferedFrames?: number;
+  resyncs?: number;
   decoded: number;
   coalesced: number;
   queuePeak: number;
@@ -15,8 +20,8 @@ export interface PipelineSample {
   decoder: HardwareAcceleration;
 }
 
-type Timing = 'inputGap' | 'sourceGap' | 'decodeMs' | 'decodeWaitMs' | 'outputGap' | 'presentGap' | 'presentWaitMs' | 'drawMs';
-const keys: Timing[] = ['inputGap', 'sourceGap', 'decodeMs', 'decodeWaitMs', 'outputGap', 'presentGap', 'presentWaitMs', 'drawMs'];
+type Timing = 'inputGap' | 'sourceGap' | 'decodeMs' | 'decodeWaitMs' | 'outputGap' | 'presentGap' | 'presentWaitMs' | 'drawMs' | 'browserDelayMs';
+const keys: Timing[] = ['inputGap', 'sourceGap', 'decodeMs', 'decodeWaitMs', 'outputGap', 'presentGap', 'presentWaitMs', 'drawMs', 'browserDelayMs'];
 
 /** Bounded, local timing only. No timer, observer, network request or stress test. */
 export class PipelineProbe {

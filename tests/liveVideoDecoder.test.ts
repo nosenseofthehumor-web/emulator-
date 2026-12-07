@@ -46,18 +46,18 @@ function harness(t: { after(fn: () => void): void }) {
   globalThis.VideoDecoder = Native as unknown as typeof VideoDecoder;
   globalThis.EncodedVideoChunk = class { constructor(init: unknown) { Object.assign(this, init); } } as unknown as typeof EncodedVideoChunk;
   t.after(() => { globalThis.VideoDecoder = oldDecoder; globalThis.EncodedVideoChunk = oldChunk; });
-  const frames: number[] = [], errors: Error[] = [];
+  const frames: number[] = [], sources: Array<number | undefined> = [], errors: Error[] = [];
   const probe = new PipelineProbe();
   const decoder = new LiveVideoDecoder({
     codec: ScrcpyVideoCodecId.H264,
-    renderer: { draw: (frame: VideoFrame) => frames.push(frame.timestamp) } as unknown as CanvasVideoRenderer,
+    renderer: { draw: (frame: VideoFrame, source?: number) => { frames.push(frame.timestamp); sources.push(source); } } as unknown as CanvasVideoRenderer,
     hardwareAcceleration: 'prefer-hardware', probe, onError: e => errors.push(e),
   });
   t.after(() => decoder.dispose());
   const writer = decoder.writable.getWriter();
   const config = () => writer.write({ type: 'configuration', data: bytes(fixture.configuration) });
   const data = (pts: bigint, keyframe = false) => writer.write({ type: 'data', data: bytes(fixture.packets[0]), pts, keyframe });
-  return { decoder, writer, native: Native.latest, config, data, frames, errors, probe };
+  return { decoder, writer, native: Native.latest, config, data, frames, sources, errors, probe };
 }
 
 test('submission is bounded to three queued chunks and resumes on dequeue without dropping delta packets', async t => {
@@ -88,6 +88,7 @@ test('ordinary keyframes do not reset/discard queued frames', async t => {
   assert.equal(h.native.configs.length, 1);
   while (h.native.chunks.length) h.native.consume();
   assert.deepEqual(h.frames, [0, 50000, 100000], 'actual relative PTS must survive to output, not all zero');
+  assert.deepEqual(h.sources, [900000000, 900050000, 900100000], 'presentation clock receives the original guest epoch for A/V sync');
 });
 
 test('configuration resets require a new keyframe and emit size changes only once', async t => {

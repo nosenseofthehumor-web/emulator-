@@ -1,3 +1,5 @@
+import { AudioPlayout } from './audioPlayout';
+import type { PlayoutClock } from './playoutClock';
 import type { AdbScrcpyAudioStreamMetadata } from '@yume-chan/adb-scrcpy';
 import type { ScrcpyMediaStreamPacket } from '@yume-chan/scrcpy';
 import { WritableStream } from '@yume-chan/stream-extra';
@@ -19,7 +21,7 @@ export function isWebCodecsOpusSupported(): boolean {
  * Plays Android audio in the browser.
  * Supports ultra-low-bandwidth Opus (64 kbps via WebCodecs AudioDecoder) and raw PCM fallback.
  */
-export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudioPlayer | null {
+export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata, clock?: PlayoutClock): ScrcpyAudioPlayer | null {
   if (meta.type !== 'success') return null;
 
   const Ctx: typeof AudioContext | undefined =
@@ -33,20 +35,9 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
   const gain = ctx.createGain();
   gain.gain.value = 1.8;
   gain.connect(ctx.destination);
-  let nextTime = 0;
   let stopped = false;
-
-  const scheduleBuffer = (buffer: AudioBuffer) => {
-    if (stopped) return;
-    const now = ctx.currentTime;
-    if (nextTime > now + 0.35) return;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(gain);
-    if (nextTime < now + 0.015) nextTime = now + 0.045;
-    source.start(nextTime);
-    nextTime += buffer.duration;
-  };
+  const timestampHasPts = new Map<number, boolean>();
+  const playout = new AudioPlayout(ctx, gain, clock);
 
   let opusDecoder: AudioDecoder | null = null;
   if (meta.codec.webCodecId === 'opus' && typeof AudioDecoder !== 'undefined') {
@@ -75,9 +66,10 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
                   }
                 }
               }
-              scheduleBuffer(buffer);
+              playout.schedule(buffer, timestampHasPts.get(audioData.timestamp) ? audioData.timestamp : undefined);
             }
           } finally {
+            timestampHasPts.delete(audioData.timestamp);
             audioData.close();
           }
         },
@@ -95,7 +87,7 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
     }
   }
 
-  const playPcm = (bytes: Uint8Array) => {
+  const playPcm = (bytes: Uint8Array, pts?: bigint) => {
     const frames = Math.floor(bytes.byteLength / BYTES_PER_FRAME);
     if (frames === 0 || stopped) return;
     const view = new DataView(bytes.buffer, bytes.byteOffset, frames * BYTES_PER_FRAME);
@@ -106,7 +98,7 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
       left[i] = view.getInt16(i * BYTES_PER_FRAME, true) / 32768;
       right[i] = view.getInt16(i * BYTES_PER_FRAME + 2, true) / 32768;
     }
-    scheduleBuffer(buffer);
+    playout.schedule(buffer, pts === undefined ? undefined : Number(pts));
   };
 
   let timestampUs = 0;
@@ -118,10 +110,13 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
           if (opusDecoder) {
             if (packet.type === 'configuration') return;
             try {
+              const stamp = packet.pts !== undefined ? Number(packet.pts) : timestampUs;
+              if (timestampHasPts.size >= 256) timestampHasPts.delete(timestampHasPts.keys().next().value!);
+              timestampHasPts.set(stamp, packet.pts !== undefined);
               opusDecoder.decode(
                 new EncodedAudioChunk({
                   type: 'key',
-                  timestamp: packet.pts !== undefined ? Number(packet.pts) : timestampUs,
+                  timestamp: stamp,
                   data: packet.data,
                 })
               );
@@ -132,7 +127,7 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
             return;
           }
           if (packet.type === 'data') {
-            playPcm(packet.data);
+            playPcm(packet.data, packet.pts);
           }
         },
       })
@@ -142,7 +137,7 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
     });
 
   const resume = () => {
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    if (ctx.state === 'suspended') void ctx.resume().then(() => { if (!stopped && clock?.isBuffered()) clock.reset(); }).catch(() => {});
   };
   resume();
 
@@ -150,6 +145,8 @@ export function playScrcpyAudio(meta: AdbScrcpyAudioStreamMetadata): ScrcpyAudio
     resume,
     dispose: () => {
       stopped = true;
+      playout.dispose();
+      timestampHasPts.clear();
       try {
         opusDecoder?.close();
       } catch {
