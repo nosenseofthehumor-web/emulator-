@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
+import { nativeDisplayFor } from '../../utils/nativeDisplayTest';
 import { withDeadline } from '../../utils/asyncDeadline';
 import { TouchQueue } from '../../utils/touchQueue';
 import { collectGameGraphicsDiagnostics } from '../../utils/gameGraphicsDiagnostics';
@@ -93,6 +94,7 @@ type StreamMode =
   | 'scrcpy-hd'
   | 'scrcpy-display'
   | 'scrcpy-1080p'
+  | 'scrcpy-native720'
   | 'fb-5'
   | 'fb-12'
   | 'paused';
@@ -376,6 +378,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
   }, [adb]);
 
+  // This lease spans decoder retries/audio changes, but ends on leaving the
+  // experiment, pausing, changing device or unmounting. All display mutations
+  // share its queue so a late startup command cannot overwrite restoration.
+  const native720Active = streamMode === 'scrcpy-native720';
+  useEffect(() => {
+    if (!adb || !native720Active) return;
+    const display = nativeDisplayFor(adb, (command) => runAdbShell(adb, command));
+    return () => {
+      void withDeadline(display.release(), 15000, 'Display restore timed out; keep the bridge connected and retry.')
+        .catch((error) => setMirrorError(`Native test: ${error instanceof Error ? error.message : String(error)}`));
+    };
+  }, [adb, native720Active]);
+
   useEffect(() => { captureRequestRef.current = null; }, [adb]);
   useEffect(() => {
     recoveryRef.current = new StreamRecovery();
@@ -478,18 +493,27 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           : isEmulator && isCrispMode(streamMode) ? CRISP_PANELS[streamMode]
           : isEmulator ? SHARP_PANEL
           : undefined;
-        // Apply inside this cancellable startup, never in a separate unbounded
-        // selector callback. Android panel settings persist between page loads.
-        // Do not resize a physical phone for display-fit/FHD modes.
-        if (wantedPanel && !cancelled) {
-          try {
-            await withDeadline(runAdbShell(adb, `wm size ${wantedPanel.size}`), 5000,
-              'Display-size command timed out.', startup.signal);
-            await withDeadline(runAdbShell(adb, `wm density ${wantedPanel.density}`), 5000,
-              'Display-density command timed out.', startup.signal);
-          } catch {
-            // Best effort: the stream still starts at whatever the panel is.
+        // Native test is strict: do not claim success if Android rejects the
+        // panel, and never touch physical phones. Other modes keep best effort.
+        const native = streamMode === 'scrcpy-native720';
+        if (native && !isEmulator) {
+          stopVideo('Native 720 test requires a confirmed emulator.');
+          return;
+        }
+        const display = nativeDisplayFor(adb, (command) => runAdbShell(adb, command));
+        try {
+          await withDeadline(display.configure(native, wantedPanel, () => cancelled), 15000,
+            'Display configuration timed out; queued restoration waits for pending shell commands.', startup.signal);
+        } catch (error) {
+          if (cancelled) return;
+          if (native || display.needsRestore) {
+            stopVideo(shortError(error));
+            void display.release()
+              .catch((restoreError) => setMirrorError(`Display restore failed: ${shortError(restoreError)}`));
+            return;
           }
+          // Best effort for existing modes; display queue still serializes late
+          // commands and will not let them race a future native-test snapshot.
         }
         // Every decoder attempt gets a newly mounted canvas. A failed renderer
         // must never leave a context or late draw attached to the next attempt.
@@ -545,9 +569,11 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           governorRef.current?.restart(autoRung, performance.now());
           decoderFallbackRef.current = i;
           setMirrorError(null);
-          setStreamNote(i === 0
-            ? (basePreset === 'fhd' ? 'Display/FHD mode: up to 1920px. Software-rendered cloud frame rate is not guaranteed.' : '')
-            : `Running in ${attempt.label} mode.`);
+          setStreamNote(basePreset === 'native720'
+            ? `Native 720×1560 test · 300 dpi · 25 FPS requested · no stream downscale. Pause before closing the tab to restore the previous panel. See FPS badge for dimensions/lag.${i > 0 ? ` Decoder: ${attempt.label}.` : ''}`
+            : i === 0
+              ? (basePreset === 'fhd' ? 'Display/FHD mode: up to 1920px. Software-rendered cloud frame rate is not guaranteed.' : '')
+              : `Running in ${attempt.label} mode.`);
           return;
         } catch (err) {
           if (cancelled || recovering) return;
@@ -1009,6 +1035,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     const expectedKind = liveMode.startsWith('scrcpy-') ? 'video' : 'capture';
     const liveStats = latestStatsRef.current?.kind === expectedKind ? latestStatsRef.current : null;
     if (lastStreamErrorRef.current) lines.push(`last-video-error: ${lastStreamErrorRef.current}`);
+    if (liveMode === 'scrcpy-native720') {
+      lines.push('display-target: 720x1560 @ 300 dpi · native test · maxSize=0 · 25 fps requested · verify decoded dimensions below (rotation/alignment may differ)');
+    }
     if (liveMode === 'scrcpy-display' || liveMode === 'scrcpy-1080p') {
       lines.push(`display-target: ${liveMode === 'scrcpy-1080p' ? '1080x1920' : displayTarget.size} · local browser decoding/display; remote Android rendering`);
     }
@@ -1543,6 +1572,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
                   <option value="scrcpy-fast">25 FPS · Sharp (1.3k)</option>
                   <option value="scrcpy-hd">25 FPS · HD (native)</option>
+                  {isEmulator && <option value="scrcpy-native720">Test · native 720×1560 · 25 FPS</option>}
                   {isEmulator && <option value="scrcpy-display">Display fit · up to 1080p</option>}
                   {isEmulator && <option value="scrcpy-1080p">1080p · 1920×1080 landscape · up to 25 FPS</option>}
                 </>
@@ -1704,7 +1734,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
             <button
               type="button"
-              onClick={onDisconnect}
+              onClick={async () => {
+                if (adb) {
+                  setStreamMode('paused');
+                  try {
+                    await withDeadline(nativeDisplayFor(adb, (command) => runAdbShell(adb, command)).release(),
+                      15000, 'Display restoration timed out. Keep the bridge connected and retry Disconnect.');
+                  } catch (error) {
+                    setMirrorError(error instanceof Error ? error.message : String(error));
+                    return;
+                  }
+                }
+                onDisconnect();
+              }}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium text-red-500 border ${
                 wholeScreen
                   ? 'bg-slate-900 border-slate-700 hover:bg-red-950/50'

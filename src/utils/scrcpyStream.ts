@@ -63,7 +63,7 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'native720';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
@@ -188,6 +188,12 @@ const PRESETS: Record<
     maxFps: 25,
     codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
+  native720: {
+    maxSize: 0, // Native guest pixels, never a longest-side cap.
+    videoBitRate: 8_000_000,
+    maxFps: 25,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
   safe: {
     maxSize: 960,
     videoBitRate: 2_000_000,
@@ -284,8 +290,10 @@ export type StreamPresetMode =
   | 'scrcpy-fast'
   | 'scrcpy-hd'
   | 'scrcpy-display'
-  | 'scrcpy-1080p';
+  | 'scrcpy-1080p'
+  | 'scrcpy-native720';
 
+// Native720 is deliberately not persisted: this experiment needs explicit opt-in.
 const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-auto',
   'scrcpy-turbo',
@@ -328,6 +336,10 @@ export function isCrispMode(mode: string): mode is CrispMode {
 export const SHARP_PANEL = { size: '720x1600', density: '320' };
 
 /** Longest side the encoder is asked for by this preset; 0 means native. */
+export function presetAllowsDownsize(preset: ScrcpyPreset): boolean {
+  return preset !== 'native720';
+}
+
 export function presetMaxSize(preset: ScrcpyPreset): number {
   return PRESETS[preset].maxSize;
 }
@@ -422,6 +434,7 @@ export function presetForMode(
     const rung = Math.max(0, Math.min(ladder.length - 1, Math.round(autoRung)));
     return ladder[rung].preset;
   }
+  if (mode === 'scrcpy-native720') return 'native720';
   if (isCrispMode(mode)) return 'crisp';
   if (mode === 'scrcpy-display' || mode === 'scrcpy-1080p') return 'fhd';
   if (mode === 'scrcpy-hd') return 'hd';
@@ -496,6 +509,8 @@ export async function startScrcpySession({
     videoCodec: 'h264',
     maxFps: cfg.maxFps,
     maxSize: cfg.maxSize,
+    // scrcpy otherwise silently retries a smaller encoder surface on failure.
+    downsizeOnError: presetAllowsDownsize(preset),
     videoBitRate: cfg.videoBitRate,
     ...(lowLatencyCodecOpts && cfg.codecOpts ? { videoCodecOptions: cfg.codecOpts } : {}),
     powerOn: true,
