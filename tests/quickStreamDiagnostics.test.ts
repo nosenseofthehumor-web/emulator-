@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PipelineProbe } from '../src/utils/pipelineProbe';
 import { collectQuickStreamDiagnostics, type PresentedSample } from '../src/utils/quickStreamDiagnostics';
 
 const sample = (at: number, fps: number, rx = fps): PresentedSample => ({ at, fps, rx, kbps: rx * 200, lagMs: 18831, w: 536, h: 1168, skipped: 0 });
@@ -35,4 +36,17 @@ test('hung display queries time out independently and retain sampled telemetry',
   assert.match(report, /wm size: <timed out>/);
   assert.match(report, /wm density: Physical density: 160/);
   assert.match(report, /presented: 17 fps/);
+});
+
+test('pipeline report labels stage timing and hardware hints without claiming end-to-end measurements', async () => {
+  const probe = new PipelineProbe();
+  probe.input(0, 0n); probe.input(400, 50000n);
+  probe.output(410, 405); probe.present(420, 10, 1);
+  const pipeline = probe.sample(0, 'prefer-hardware');
+  const report = await collectQuickStreamDiagnostics(async () => '', [], [{ ...sample(1000, 20), pipeline }], 1001);
+  assert.match(report, /not proof of hardware decoding/);
+  assert.match(report, /decode submit→output/);
+  assert.match(report, /source gap 50 · input gap 400 · decode 5/);
+  assert.match(report, /draw cost is not GPU completion/);
+  assert.match(report, /may include local backpressure/);
 });

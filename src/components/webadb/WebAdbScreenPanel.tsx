@@ -569,7 +569,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   kbps: stats.kbps,
                   lagMs: stats.lagMs,
                 };
-                presentedSamplesRef.current = [...presentedSamplesRef.current.slice(-14), { ...next, at: now }];
+                presentedSamplesRef.current = [...presentedSamplesRef.current.slice(-14), { ...next, at: now, pipeline: stats.pipeline }];
                 latestStatsRef.current = next;
                 setStreamStats(next);
               }

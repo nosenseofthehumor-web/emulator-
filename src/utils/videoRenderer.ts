@@ -1,4 +1,4 @@
-import { FramePresenter, type PaintScheduler } from './framePresenter';
+import { FramePresenter, type PaintScheduler, type PresentationTiming } from './framePresenter';
 
 /** Direct VideoFrame drawing, bounded to one latest frame per display refresh. */
 export class CanvasVideoRenderer {
@@ -8,7 +8,8 @@ export class CanvasVideoRenderer {
   get framesCoalesced() { return this.presenter.framesCoalesced; }
 
   constructor(private readonly canvas: HTMLCanvasElement, options: {
-    onPresented?: () => void;
+    onPresented?: (timing: PresentationTiming) => void;
+    onCoalesced?: () => void;
     onError?: (error: unknown) => void;
     scheduler?: PaintScheduler;
   } = {}) {
@@ -19,7 +20,7 @@ export class CanvasVideoRenderer {
     this.presenter = new FramePresenter((frame) => {
       this.setSize(frame.displayWidth, frame.displayHeight);
       this.context.drawImage(frame, 0, 0);
-    }, options.onPresented, options.onError, options.scheduler);
+    }, options.onPresented, options.onError, options.scheduler, options.onCoalesced);
   }
 
   setSize(width: number, height: number) {

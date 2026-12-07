@@ -206,13 +206,20 @@ try {
   assert.ok(Math.abs(detailTouches[0].pointerX - 268) <= 2 && Math.abs(detailTouches[0].pointerY - 584) <= 2);
   assert.ok(detailTouches.some(s => s.action === 2 && s.pointerX > detailTouches[0].pointerX), 'small Detail drag reaches guest at native coordinates');
 
-  await page.evaluate(() => {
-    for (let i = 0; i < 3; i++) window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20});
+  await page.evaluate(async () => {
+    const { PipelineProbe } = await import('/src/utils/pipelineProbe.ts');
+    for (let i = 0; i < 3; i++) {
+      const probe = new PipelineProbe();
+      probe.input(0, 0n); probe.input(50, 50000n); probe.output(55, 52); probe.present(60, 5, 1);
+      window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20, pipeline: probe.sample(0, 'prefer-hardware')});
+    }
   });
   const beforeQuick = await page.evaluate(() => window.__shell.length);
   await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
   await page.getByText('Quick stream report · read-only · no motion/CPU stress test', { exact: false }).waitFor();
   await page.getByText('mean 20 fps', { exact: false }).waitFor();
+  await page.getByText('decode submit→output', { exact: false }).waitFor();
+  await page.getByText('recent stage maxima (ms): source gap 50 · input gap 50', { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(n => window.__shell.slice(n), beforeQuick), ['wm size', 'wm density'], 'default Doctor must not swipe or run CPU benchmarks');
   assert.ok(await page.getByText('20 fps · 6 Mbps · maxSize=0', { exact: false }).count());
   await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -294,6 +301,16 @@ try {
   assert.equal(decoded.length, 9);
   assert.ok(decoded.every(result => result.frames === 6));
   assert.equal(decoded.filter(result => result.width === 1920 && result.height === 1080).length, 3);
+  const decodeBurst = await page.evaluate(async fixture => {
+    const { runDecodeBurst } = await import('/tests/videoHarness.ts');
+    return runDecodeBurst(fixture);
+  }, fixtures[0]);
+  assert.deepEqual(decodeBurst.timestamps, fixtures[0].packets.map((_, i) => i * 100000), 'real H.264 decode must retain encoder timestamp intervals');
+  assert.equal(decodeBurst.sample.decoded, fixtures[0].packets.length);
+  assert.ok(decodeBurst.sample.queuePeak <= 3, 'real WebCodecs submission must stay bounded');
+  assert.ok(decodeBurst.presented > 0);
+  console.log('PASS bounded native H.264 burst: all reference-dependent frames decoded, PTS preserved, native submission queue <=3; decoded screenshots also validated.');
+
   const burst = await page.evaluate(async () => {
     const { runPresentationBurst } = await import('/tests/videoHarness.ts');
     return runPresentationBurst();

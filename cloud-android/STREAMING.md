@@ -3,7 +3,7 @@
 The browser uses scrcpy H.264, WebCodecs and direct VideoFrame-to-2D-canvas
 presentation. Decode acceleration remains a browser decision. Rendering Android
 itself still happens on the remote emulator; this does not add a cloud GPU.
-Doctor identifies this implementation as `stream-engine: live-canvas-3`.
+Doctor identifies this implementation as `stream-engine: live-canvas-4`.
 
 - First-frame readiness requires a completed draw, not metadata alone.
 - Startup attempts use hardware-preferred decoding, browser-selected decoding
@@ -37,6 +37,56 @@ Doctor identifies this implementation as `stream-engine: live-canvas-3`.
 - Display fit/FHD change the emulator's rendered panel (never a physical phone).
   Full HD is 1080x1920 portrait / 1920x1080 on rotation, max 25 fps requested.
   This is a quality option, NOT a performance guarantee on CPU-only runners.
+
+## Live canvas 4: decoder submission and stage timing
+
+This revision keeps the same scrcpy H.264 transport, quality settings, native
+panel leases, audio and input controls. It replaces the browser's decoder
+wrapper, not the runner/image/codec server. No app or account data is changed.
+
+The previously used library submitted chunks without a decode-queue bound,
+assigned every H.264 chunk timestamp zero, and reset the native decoder on an
+ordinary keyframe whenever a decode submission was still queued. These are
+verified code-path behaviours, **not proof that they caused the user's host
+load or all observed YouTube stalls**.
+
+The new H.264 adapter:
+
+- Uses encoder-relative microsecond PTS, including the first Annex B SPS/PPS +
+  keyframe. It resets/reconfigures on a codec configuration, not on each normal
+  keyframe. This avoids throwing away queued reference work at every IDR.
+- Bounds WebCodecs **decode submission queue** to three chunks. It waits for a
+  `dequeue` event instead of accumulating submissions, never arbitrarily drops
+  delta packets, and fails after 3 seconds without capacity so normal bounded
+  session recovery can run. Disposing/errors reject pending writes immediately.
+  `decodeQueueSize` is not total native buffers or output frame count. This
+  backpressure may propagate upstream into ADB; it cannot eliminate host/network
+  backlog or manufacture missing frames.
+- Hands native output to the existing latest-frame RAF presenter synchronously,
+  without the library's additional draw-in-progress queue and RAF counter.
+  At most one decoded display frame waits for the next paint; capture retains
+  a separate latest clone for screenshots. Original/clone ownership is explicit.
+- Does not clear the displayed canvas merely because an SPS resize notification
+  arrived. Dimensions change at actual paint; touch coordinates still use the
+  current canvas dimensions.
+- Keeps the selected quality pinned during all hardware-preferred / default /
+  software decoder recovery attempts. The report shows the requested decoder
+  preference, which is NOT a claim of actual hardware acceleration.
+
+Quick stream report now includes source PTS gaps, browser input gaps after ADB
+demux, native submit-to-output time, submission wait, output gaps, canvas RAF
+wait, draw submission cost, and presented-frame gaps. Timings show mean/p95/max
+for the latest sample plus stage maxima over recent samples. Arrays are bounded
+to 120 observations per stage and reset at each stats sample; collection adds
+no interval, network call, motion test or CPU benchmark. A zero summary means no
+observations or sub-ms values, not proof that an idle stage is fast.
+
+Important limits: input timing includes local scheduling/backpressure, not just
+network transit; source PTS is encoder timing, not app-produced FPS; canvas draw
+time does not measure GPU completion; these are not glass-to-glass or audio/video
+sync measurements. A requested 20-FPS stream still cannot reproduce 30/60-FPS
+YouTube motion. Sustained live improvement remains unverified until tested on
+the actual runner with the same scene/settings.
 
 ## Lower-load Detail mode (recommended next comparison)
 
@@ -162,3 +212,10 @@ display rollback, delayed encoder teardown, hidden-tab stop/resume at pinned
 quality, 3px touch movement at Detail dimensions, read-only report commands,
 0-FPS telemetry, stale drift and bounded shell-report timeouts. Browser guest
 transport is mocked; live runner quality remains to be measured.
+
+Live canvas 4 validation also covers native queue capacity/dequeue, ordinary
+keyframes retaining queued dependencies, exact output PTS, blocked-write
+cancellation/error/timeout, and bounded timing histories. Real Chromium tests
+decode 54 paced H.264 frames and an additional 6-frame compressed burst with
+native WebCodecs, validate screenshots, and assert submission queue <=3.
+These real decoder tests do not use a cloud Android transport.

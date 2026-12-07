@@ -2,6 +2,8 @@ import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
 import { CanvasVideoRenderer } from './videoRenderer';
+import { LiveVideoDecoder } from './liveVideoDecoder';
+import { PipelineProbe, type PipelineSample } from './pipelineProbe';
 import { StreamClock } from './streamClock';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
@@ -10,9 +12,6 @@ import {
   type ScrcpyControlMessageWriter,
   type ScrcpyMediaStreamPacket,
 } from '@yume-chan/scrcpy';
-import {
-  WebCodecsVideoDecoder,
-} from '@yume-chan/scrcpy-decoder-webcodecs';
 import {
   isWebCodecsOpusSupported,
   playScrcpyAudio,
@@ -24,7 +23,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-3';
+export const STREAM_ENGINE_VERSION = 'live-canvas-4';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -55,7 +54,7 @@ function uint8ArrayToStream(bytes: Uint8Array): AdbReadableStream<MaybeConsumabl
 
 export interface ScrcpySession {
   client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>>;
-  decoder: WebCodecsVideoDecoder;
+  decoder: LiveVideoDecoder;
   readonly framesPresented: number;
   controller: ScrcpyControlMessageWriter | undefined;
   /** Call from a click/touch so the browser allows sound to start. */
@@ -98,11 +97,12 @@ export interface StartScrcpyOptions {
      * tunnel. Independent of how busy the screen is, unlike fps.
      */
     lagMs: number;
+    pipeline?: PipelineSample;
   }) => void;
 }
 
 export function isScrcpyWebCodecsSupported(): boolean {
-  return WebCodecsVideoDecoder.isSupported;
+  return LiveVideoDecoder.isSupported;
 }
 
 const PRESETS: Record<
@@ -491,7 +491,7 @@ export async function startScrcpySession({
   onError,
   onStats,
 }: StartScrcpyOptions): Promise<ScrcpySession> {
-  if (!WebCodecsVideoDecoder.isSupported) {
+  if (!LiveVideoDecoder.isSupported) {
     throw new Error('Browser WebCodecs VideoDecoder is not supported.');
   }
 
@@ -536,7 +536,7 @@ export async function startScrcpySession({
   });
 
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
-  let decoder: WebCodecsVideoDecoder | undefined;
+  let decoder: LiveVideoDecoder | undefined;
   let renderer: CanvasVideoRenderer | undefined;
   let removeResizeListener: (() => void) | undefined;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
@@ -544,6 +544,7 @@ export async function startScrcpySession({
   let rxBytes = 0;
   let lagMs = 0;
   const clock = new StreamClock();
+  const probe = new PipelineProbe();
   let serverLog = '';
   let disposed = false;
   let audioPlayer: ScrcpyAudioPlayer | null = null;
@@ -587,16 +588,20 @@ export async function startScrcpySession({
       `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
     ));
     renderer = new CanvasVideoRenderer(canvas, {
-      onPresented: () => {
+      onPresented: ({ at, waitMs, drawMs }) => {
+        probe.present(at, waitMs, drawMs);
         if (!disposed && !startup.signal.aborted) gate.drawn();
       },
       onError: failStream,
+      onCoalesced: () => probe.coalesce(),
     });
     const liveRenderer = renderer;
-    decoder = new WebCodecsVideoDecoder({
+    decoder = new LiveVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer: liveRenderer,
       hardwareAcceleration: decoderAcceleration,
+      probe,
+      onError: failStream,
     });
 
     removeResizeListener = decoder.sizeChanged(({ width, height }) => {
@@ -605,9 +610,9 @@ export async function startScrcpySession({
       }
     });
 
-    // Real decoded frame rate. Android's encoder drops frames (rather than
-    // slowing down) when it cannot keep up, so this is the honest measurement
-    // of whether the chosen quality is actually sustainable.
+    // Count completed canvas presentations, not decoder callbacks. Stage
+    // telemetry reports decode output separately; packet counts alone cannot
+    // establish where a playback stall started.
     if (onStats) {
       let lastFrames = liveRenderer.framesPresented;
       let lastCoalesced = liveRenderer.framesCoalesced;
@@ -655,6 +660,7 @@ export async function startScrcpySession({
           height: decoder?.height ?? 0,
           kbps,
           lagMs,
+          pipeline: probe.sample(decoder?.queueSize ?? 0, decoderAcceleration),
         });
       }, 1000);
     }
@@ -685,6 +691,7 @@ export async function startScrcpySession({
               clock.reset();
               lagMs = 0;
             } else if (chunk.type === 'data') {
+              probe.input(performance.now(), chunk.pts);
               rxPackets += 1;
               rxBytes += chunk.data.byteLength;
               if (chunk.pts !== undefined) lagMs = clock.observe(chunk.pts, performance.now());
