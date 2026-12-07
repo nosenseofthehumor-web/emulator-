@@ -218,6 +218,13 @@ try {
   assert.ok(Math.abs(detailTouches[0].pointerX - 268) <= 2 && Math.abs(detailTouches[0].pointerY - 584) <= 2);
   assert.ok(detailTouches.some(s => s.action === 2 && s.pointerX > detailTouches[0].pointerX), 'small Detail drag reaches guest at native coordinates');
 
+  assert.deepEqual(await page.evaluate(() => window.__interactions.slice(-2)), [true, false], 'touch temporarily bypasses playout delay');
+  await page.evaluate(() => window.__latest.onStats({fps: 1, rx: 1, skipped: 0, width: 536, height: 1168, kbps: 100, lagMs: 20}));
+  await page.locator('select[aria-label="Presentation mode"]').selectOption('live');
+  await page.waitForFunction(() => window.__presentationModes.at(-1) === 'live');
+  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
+  await page.getByText('presented: no fresh video samples within 15s', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.evaluate(async () => {
     const { PipelineProbe } = await import('/src/utils/pipelineProbe.ts');
     for (let i = 0; i < 3; i++) {
@@ -226,8 +233,6 @@ try {
       window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20, pipeline: probe.sample(0, 'prefer-hardware')});
     }
   });
-  assert.deepEqual(await page.evaluate(() => window.__interactions.slice(-2)), [true, false], 'touch temporarily bypasses playout delay');
-  await page.locator('select[aria-label="Presentation mode"]').selectOption('live');
   const beforeQuick = await page.evaluate(() => window.__shell.length);
   await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
   await page.getByText('Quick stream report · read-only · no motion/CPU stress test', { exact: false }).waitFor();

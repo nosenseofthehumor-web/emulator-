@@ -44,3 +44,13 @@ test('source reconfiguration does not turn PTS epochs into source stalls', () =>
   assert.equal(s.sourceGap.max, 50);
   assert.equal(s.inputGap.max, 50);
 });
+
+test('discarding a partial stats window clears previous mode gaps and counters', () => {
+  const p = new PipelineProbe();
+  p.input(0, 0n); p.input(700, 50000n); p.output(705, 700); p.present(820, 115, 1);
+  p.clearWindow();
+  p.input(1000, 100000n); p.output(1002, 1000); p.present(1005, 3, 1);
+  const s = p.sample(0, 'prefer-hardware');
+  assert.equal(s.inputGap.max, 0); assert.equal(s.presentGap.max, 0);
+  assert.equal(s.decoded, 1); assert.equal(s.presentWaitMs.max, 3);
+});

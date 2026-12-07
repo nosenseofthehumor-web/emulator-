@@ -30,7 +30,7 @@ export async function collectQuickStreamDiagnostics(
     lines.push(`recent: ${recent.length} samples within 15s · mean ${mean('fps')} fps · min ${Math.min(...recent.map(s => s.fps))} / max ${Math.max(...recent.map(s => s.fps))} fps · mean ${mean('kbps')} kbps / ${mean('rx')} pkt/s`);
     if (last.pipeline) {
       const p = last.pipeline;
-      lines.push(`presentation: ${p.presentation ?? 'live'} · target buffer ${p.bufferMs ?? 0} ms · queued decoded frames ${p.bufferedFrames ?? 0}/6 · clock resyncs ${p.resyncs ?? 0}`);
+      lines.push(`presentation: ${p.presentation ?? 'live'} · state ${p.playoutState ?? (p.bufferMs ? 'buffered' : 'live')} · target buffer ${p.bufferMs ?? 0} ms · queued decoded frames ${p.bufferedFrames ?? 0}/6 · clock resyncs ${p.resyncs ?? 0} session total / ${p.resyncsInSample ?? 0} in last sample`);
       const timing = (v: TimingSummary) => `${v.mean}/${v.p95}/${v.max}`;
       lines.push(`pipeline: ${p.decoder} preference (not proof of hardware decoding) · ${p.decoded} decoded frames in last sample · ${p.coalesced} coalesced before paint · decode submission queue ${p.queueNow} / peak ${p.queuePeak} (bound 3)`);
       lines.push('timings: mean/p95/max ms · last sample only · zero means no observations or sub-ms');

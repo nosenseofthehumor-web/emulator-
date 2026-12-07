@@ -52,3 +52,14 @@ test('large audio timestamp skew does not resync video or schedule an unbounded 
   h.audio.schedule(h.buffer, 1000000);
   assert.equal(h.sources.length, 1);
 });
+
+test('unstable video delivery cancels the buffered audio epoch and uses live scheduling', () => {
+  const h = harness();
+  h.clock.observeVideo(0); h.audio.schedule(h.buffer, 0);
+  assert.equal(h.sources[0].startAt, 0.12);
+  h.setTime(700); h.clock.observeVideo(50000);
+  assert.equal(h.clock.state(), 'recovering'); assert.equal(h.sources[0].stops, 1);
+  h.audio.schedule(h.buffer, 50000);
+  assert.ok(Math.abs(h.sources[1].startAt - 0.745) < 0.0001);
+  h.audio.dispose();
+});

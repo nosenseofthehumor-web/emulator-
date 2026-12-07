@@ -393,7 +393,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
   }, [adb]);
 
-  useEffect(() => { scrcpySessionRef.current?.setPresentationMode?.(presentationMode); }, [presentationMode]);
+  useEffect(() => {
+    presentedSamplesRef.current = [];
+    latestStatsRef.current = null;
+    setStreamStats(null);
+    scrcpySessionRef.current?.setPresentationMode?.(presentationMode);
+  }, [presentationMode]);
 
   // This lease spans decoder retries/audio changes, but ends on leaving the
   // experiment, pausing, changing device or unmounting. All display mutations
@@ -569,6 +574,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
             onStats: (stats) => {
               if (!cancelled) {
                 if (recovering) return;
+                if (stats.pipeline?.presentation && stats.pipeline.presentation !== presentationModeRef.current) return;
                 const now = performance.now();
                 recoveryRef.current.frame(now, !document.hidden && stats.fps > 0);
                 if (scrcpySessionRef.current && decodeHealth.sample(now, stats.fps, stats.rx, !document.hidden)) {
@@ -1658,7 +1664,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
             {isScrcpyMode && (
               <select aria-label="Presentation mode" value={presentationMode}
-                title="Playback buffers about 120 ms to pace video/audio. Touch temporarily switches to low latency. Does not change quality or FPS."
+                title="Playback buffers about 120 ms to pace video/audio. Touch or unstable delivery temporarily switches to low latency. Does not change quality or FPS."
                 onChange={e => setPresentationMode(e.target.value as PresentationMode)}
                 className="px-2 py-1 rounded-lg text-xs font-mono border bg-slate-900 border-slate-700 text-slate-200">
                 <option value="live">Live · low latency</option>

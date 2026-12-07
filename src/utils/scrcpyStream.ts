@@ -25,7 +25,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-5';
+export const STREAM_ENGINE_VERSION = 'live-canvas-5.1';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -545,6 +545,7 @@ export async function startScrcpySession({
   let decoder: LiveVideoDecoder | undefined;
   let renderer: CanvasVideoRenderer | undefined;
   let removeResizeListener: (() => void) | undefined;
+  let statsVersion = 0;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
   let rxPackets = 0;
   let rxBytes = 0;
@@ -623,6 +624,8 @@ export async function startScrcpySession({
     // telemetry reports decode output separately; packet counts alone cannot
     // establish where a playback stall started.
     if (onStats) {
+      let sampleVersion = statsVersion;
+      let lastResyncs = playoutClock.resyncs;
       let lastFrames = liveRenderer.framesPresented;
       let lastCoalesced = liveRenderer.framesCoalesced;
       let suspended = document.hidden;
@@ -634,7 +637,11 @@ export async function startScrcpySession({
         const now = performance.now();
         const elapsed = (now - lastAt) / 1000;
         if (elapsed < 0.2) return;
-        if (document.hidden || suspended) {
+        const visibilityReset = document.hidden || suspended;
+        if (visibilityReset || sampleVersion !== statsVersion) {
+          sampleVersion = statsVersion;
+          lastResyncs = playoutClock.resyncs;
+          probe.clearWindow();
           suspended = document.hidden;
           lastFrames = liveRenderer.framesPresented;
           lastCoalesced = liveRenderer.framesCoalesced;
@@ -642,8 +649,7 @@ export async function startScrcpySession({
           lastRx = rxPackets;
           lastBytes = rxBytes;
           lastAt = now;
-          clock.reset();
-          lagMs = 0;
+          if (visibilityReset) { clock.reset(); lagMs = 0; }
           return;
         }
         const frames = liveRenderer.framesPresented;
@@ -661,6 +667,8 @@ export async function startScrcpySession({
         lastRx = rxPackets;
         lastBytes = rxBytes;
         lastAt = now;
+        const resyncsInSample = playoutClock.resyncs - lastResyncs;
+        lastResyncs = playoutClock.resyncs;
         onStats({
           fps,
           rx: shots,
@@ -671,7 +679,8 @@ export async function startScrcpySession({
           lagMs,
           pipeline: { ...probe.sample(decoder?.queueSize ?? 0, decoderAcceleration),
             presentation: playoutClock.mode, bufferMs: playoutClock.isBuffered() ? playoutClock.bufferMs : 0,
-            bufferedFrames: liveRenderer.bufferedFrames, resyncs: playoutClock.resyncs },
+            bufferedFrames: liveRenderer.bufferedFrames, resyncs: playoutClock.resyncs,
+            resyncsInSample, playoutState: playoutClock.state() },
         });
       }, 1000);
     }
@@ -734,7 +743,12 @@ export async function startScrcpySession({
       get framesPresented() { return liveRenderer.framesPresented; },
       controller: liveClient.controller,
       resumeAudio: () => audioPlayer?.resume(),
-      setPresentationMode: (mode) => playoutClock.setMode(mode),
+      setPresentationMode: (mode) => {
+        if (playoutClock.mode === mode) return;
+        playoutClock.setMode(mode);
+        statsVersion++;
+        probe.clearWindow();
+      },
       interact: (active) => playoutClock.interact(active),
       dispose: async () => {
         if (disposed) return;

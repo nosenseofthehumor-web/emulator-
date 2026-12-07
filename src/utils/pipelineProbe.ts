@@ -13,6 +13,8 @@ export interface PipelineSample {
   bufferMs?: number;
   bufferedFrames?: number;
   resyncs?: number;
+  resyncsInSample?: number;
+  playoutState?: 'live' | 'buffered' | 'touch' | 'recovering';
   decoded: number;
   coalesced: number;
   queuePeak: number;
@@ -60,6 +62,12 @@ export class PipelineProbe {
   coalesce() { this.coalesced++; }
   queue(depth: number) { this.queuePeak = Math.max(this.queuePeak, depth); }
   resetSource() { this.lastPts = undefined; }
+  clearWindow() {
+    for (const key of keys) this.values[key] = [];
+    this.decoded = this.coalesced = this.queuePeak = 0;
+    this.lastInput = this.lastOutput = this.lastPresent = undefined;
+    this.lastPts = undefined;
+  }
   sample(queueNow: number, decoder: HardwareAcceleration): PipelineSample {
     const summarize = (list: number[]): TimingSummary => {
       if (!list.length) return { mean: 0, p95: 0, max: 0 };

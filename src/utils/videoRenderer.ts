@@ -44,9 +44,11 @@ export class CanvasVideoRenderer {
   draw(frame: VideoFrame, sourcePtsUs?: number) {
     // The decoder owns/closes the original. A cheap clone lets the display
     // coalesce output without retaining a growing queue of native frames.
+    this.clock?.observeVideo(sourcePtsUs);
     if (this.clock?.isBuffered()) {
       const due = this.clock.target(sourcePtsUs);
-      this.playback.push(frame.clone(), due);
+      if (this.clock.isBuffered()) this.playback.push(frame.clone(), due);
+      else this.presenter.push(frame.clone());
     } else this.presenter.push(frame.clone());
   }
 

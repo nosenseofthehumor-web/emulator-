@@ -3,7 +3,7 @@
 The browser uses scrcpy H.264, WebCodecs and direct VideoFrame-to-2D-canvas
 presentation. Decode acceleration remains a browser decision. Rendering Android
 itself still happens on the remote emulator; this does not add a cloud GPU.
-Doctor identifies this implementation as `stream-engine: live-canvas-5`.
+Doctor identifies this implementation as `stream-engine: live-canvas-5.1`.
 
 - First-frame readiness requires a completed draw, not metadata alone.
 - Startup attempts use hardware-preferred decoding, browser-selected decoding
@@ -38,7 +38,7 @@ Doctor identifies this implementation as `stream-engine: live-canvas-5`.
   Full HD is 1080x1920 portrait / 1920x1080 on rotation, max 25 fps requested.
   This is a quality option, NOT a performance guarantee on CPU-only runners.
 
-## Live canvas 5: optional paced playback
+## Live canvas 5.1: optional adaptive paced playback
 
 Beside Stream quality, **Presentation mode** now offers:
 
@@ -52,10 +52,20 @@ Beside Stream quality, **Presentation mode** now offers:
 Playback targets 120 ms of additional playout delay. Up to six decoded frames
 and a maximum 250 ms queued PTS span are retained. On each display tick, only
 one frame is painted; expired history is closed instead of replayed as a burst.
-A video deadline >150 ms overdue or >400 ms ahead reanchors the shared clock and
-clears old audio/video scheduling. Those are safety bounds, not a guarantee of
-constant 120 ms glass-to-glass latency. A 685 ms upstream delivery hole will
-still be visible. No interpolation or synthetic frames are generated, and the
+Version 5 field reports showed worse throughput in Playback than Live and many
+clock resyncs. Version 5.1 therefore fails open to live presentation rather than
+adding another 120 ms wait after every delivery hole. It clears obsolete audio/
+video scheduling and presents the next frame on the next RAF when a deadline is
+>150 ms overdue / >400 ms ahead, a decoded arrival gap exceeds 250 ms, or the
+arrival/source-gap mismatch exceeds 120 ms. Source PTS regressions also trigger
+this path. The selected quality and presentation selector do not change.
+
+While recovering, subsequent unstable frames remain on the live path without
+repeated clock resets. Buffering resumes only after one second of healthy video
+arrivals (not just a timer elapsing without data). Quick report shows state
+`recovering`, `touch`, `buffered` or `live` and target buffer 0 during bypass.
+These are safety bounds, not a guarantee of constant 120 ms glass-to-glass
+latency. A 685 ms upstream delivery hole will still be visible. No interpolation or synthetic frames are generated, and the
 20-FPS Detail preset remains a 20-FPS request.
 
 Pointer Down flushes pending playout and uses the live presenter throughout the
@@ -79,7 +89,10 @@ PTS epochs are incompatible, audio may be dropped in Playback; Live remains an
 immediate fallback. Android sound/audio settings are never changed.
 
 The Quick report identifies selected presentation, current target buffer (0
-while touch bypasses), queued decoded frames and resync count. Canvas wait now
+while touch bypasses), queued decoded frames and resync count (explicit session lifetime total plus
+count in the last sample, not an assumed 15-second rate). Switching Live/Playback
+clears the UI comparison history and discards the encoder stats interval that
+straddles the change. No encoder restart or arrival-drift rebaseline is required. Canvas wait now
 explicitly includes intentional playout buffering. A passive 100 ms browser
 heartbeat records local scheduling lateness and recent maxima, excluding hidden
 periods. It adds no host/guest probes or network traffic, and is cancelled on
@@ -94,7 +107,7 @@ panel modes.
 
 Test: use one viewer, keep your existing Detail/audio/sharpening settings,
 select Playback, play the same scene, then copy the default Quick report. Verify
-`live-canvas-5` and `presentation: playback`. Pause before closing/reloading to
+`live-canvas-5.1` and `presentation: playback`. Pause before closing/reloading to
 restore display overrides; presentation defaults back to Live on reload.
 
 ## Live canvas 4: decoder submission and stage timing
@@ -289,3 +302,10 @@ through a real offline WebAudio graph at the shared 120 ms timeline, and checks
 UI mode switches do not start another encoder. Delayed emulator detection is
 covered without false/stale errors. These are controlled tests, not proof of
 smooth cloud YouTube or real-device lip-sync.
+
+Version 5.1 recovery tests additionally replay two 700 ms delivery holes and
+verify the returning frames paint on the next tick (no new 120 ms hold), old
+audio is cancelled, repeated unstable arrivals do not repeatedly reset the
+clock, and one second of healthy arrivals is required before rebuffering. Mode
+switch tests verify old/partial comparison samples are discarded without a new
+guest encoder. This corrects a playback-policy weakness, not the upstream gaps.
