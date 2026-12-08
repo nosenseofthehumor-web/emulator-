@@ -4,6 +4,7 @@ import { Moon, PackagePlus, Sun, Usb, X } from 'lucide-react';
 import { AndroidDeviceFrame } from './components/android/AndroidDeviceFrame';
 import { WebAdbScreenPanel } from './components/webadb/WebAdbScreenPanel';
 import { SessionCodeGate } from './components/SessionCodeGate';
+import { getLocalBridgeUrl } from './utils/localBridge';
 import { getActiveCode, setActiveCode } from './utils/sessionCode';
 import { WebAdbWorkbench } from './components/webadb/WebAdbWorkbench';
 import { AppLibraryView } from './components/workbench/AppLibraryView';
@@ -110,7 +111,7 @@ export default function App() {
   const [autoStopPolicy, setAutoStopPolicy] = useState<AutoStopPolicy>(loadAutoStopPolicy);
   const [cloudBackendMode, setCloudBackendMode] = useState<CloudBackendMode>(loadCloudBackendMode);
   const [adbRefreshTick, setAdbRefreshTick] = useState(0);
-  const [unlocked, setUnlocked] = useState(() => Boolean(getActiveCode()));
+  const [unlocked, setUnlocked] = useState(() => Boolean(getLocalBridgeUrl() || getActiveCode()));
   const [wholeScreen, setWholeScreen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -140,7 +141,7 @@ export default function App() {
     } catch {
       // Ignore
     }
-    if (adb && savedWs) {
+    if (adb && savedWs && !getLocalBridgeUrl()) {
       void syncBridgeLifecycle(savedWs, savedKey, autoStopPolicy);
     }
   }, [adb, autoStopPolicy]);
@@ -263,7 +264,7 @@ export default function App() {
     async (wsUrl: string) => {
       connectAbortRef.current = false;
       let targetUrl = wsUrl.trim();
-      if (targetUrl) {
+      if (targetUrl && !getLocalBridgeUrl()) {
         try {
           localStorage.setItem('droidpocket_ws_url', targetUrl);
         } catch {
@@ -292,14 +293,14 @@ export default function App() {
         result: Awaited<ReturnType<typeof connectRemoteWsAdb>>,
         connectedUrl: string
       ) => {
-        cloudSessionActiveRef.current = true;
+        cloudSessionActiveRef.current = !getLocalBridgeUrl();
         setCodespaceState('Available');
         setAdb(result.adb);
         setDeviceInfo(result.info);
         setRuntimeMode('webadb');
         setNavSection('emulator');
         setWholeScreen(true);
-        void syncBridgeLifecycle(connectedUrl, wakeKey, autoStopPolicyRef.current, {
+        if (!getLocalBridgeUrl()) void syncBridgeLifecycle(connectedUrl, wakeKey, autoStopPolicyRef.current, {
           action: 'cancel-stop',
           backend,
         });
@@ -317,6 +318,20 @@ export default function App() {
       };
 
       try {
+        // A local launcher never calls cloud lifecycle APIs or sends its bridge
+        // token as a wake key. Failure stays local; no fallback runner is started.
+        const localUrl = getLocalBridgeUrl();
+        if (localUrl) {
+          setAdbStep('Connecting to Android on this PC...');
+          try {
+            const result = await connectRemoteWsAdb(localUrl, setAdbStep, '');
+            onConnected(result, localUrl);
+            setCodespaceState('Local PC · Connected');
+          } catch {
+            setAdbError('Could not connect to Android on this PC. Keep the DroidPocket PowerShell window open and allow local network access if your browser asks.');
+          }
+          return;
+        }
         // 1) Query Vercel Cloud lifecycle status first (~200ms) so stopped Codespaces or GitHub Actions
         //    runners start immediately without waiting 10s on a closed WebSocket!
         let lifecycleConfigured = false;
@@ -464,11 +479,16 @@ export default function App() {
 
   // Auto-start when opening the Vercel website
   useEffect(() => {
-    // Nothing starts before the user proves they own a session code.
+    // Cloud sessions need their code. Token-authenticated local links connect directly.
     if (!unlocked) return;
     if (autoConnectRanRef.current) return;
     autoConnectRanRef.current = true;
     if (runtimeMode !== 'webadb' || navSection !== 'emulator') return;
+    const localUrl = getLocalBridgeUrl();
+    if (localUrl) {
+      void handleConnectWs(localUrl);
+      return;
+    }
     let savedUrl = DEFAULT_CLOUD_ADB_URL;
     let savedWake = '';
     try {
@@ -530,6 +550,7 @@ export default function App() {
 
   // Auto-stop when closing the last DroidPocket website tab
   useEffect(() => {
+    if (getLocalBridgeUrl()) return;
     return mountTabLifecycleTracker(() => {
       const policy = autoStopPolicyRef.current;
       const backend = cloudBackendModeRef.current;
@@ -575,7 +596,7 @@ export default function App() {
       // Ignore
     }
     try {
-      if (savedWs) {
+      if (savedWs && !getLocalBridgeUrl()) {
         void syncBridgeLifecycle(savedWs, wakeKey, autoStopPolicyRef.current, {
           action: 'stop-now',
           backend,
@@ -590,6 +611,11 @@ export default function App() {
       setDrawerOpen(false);
       cloudSessionActiveRef.current = false;
 
+      if (getLocalBridgeUrl()) {
+        setCodespaceState('Local PC · Disconnected');
+        showNotice('Disconnected', 'Android is still running on your PC. Close the launcher to shut it down.', 'info');
+        return;
+      }
       const { data } = await callCodespaceApi('stop', wakeKey, backend);
       setCodespaceState(data.state || 'ShuttingDown');
       showNotice(
