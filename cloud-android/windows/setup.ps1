@@ -7,7 +7,7 @@
 #   1. Verifies hardware acceleration (WHPX). Tells you the exact fix if missing.
 #   2. Downloads the Android 16 Play Store system image ONCE (Google's licence
 #      forbids us shipping it inside the installer).
-#   3. Creates the AVD by hand (no Java, no Android Studio, no sdkmanager).
+#   3. Creates the AVD by hand (no Android Studio needed).
 #   4. Boots the emulator, starts the ADB bridge, opens the site pre-connected.
 param(
   [switch]$NoBrowser,
@@ -25,6 +25,37 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 function Say($msg) { Write-Host $msg }
+
+function Initialize-EmulatorHome([string]$Directory) {
+  # Setting ANDROID_EMULATOR_HOME does not create it. The emulator needs its
+  # parent directory before creating emu-last-feature-flags.protobuf.lock.
+  [System.IO.Directory]::CreateDirectory($Directory) | Out-Null
+  $probe = Join-Path $Directory (".write-check-" + [Guid]::NewGuid().ToString("N"))
+  try {
+    [System.IO.File]::WriteAllText($probe, "")
+  } finally {
+    if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Force -ErrorAction Stop }
+  }
+}
+
+function Invoke-Adb([string[]]$Arguments) {
+  # Windows PowerShell 5.1 turns redirected native stderr into ErrorRecords,
+  # including ADB's successful daemon startup messages. Decide success from the
+  # exit code, not the presence of stderr. Keep this preference local so actual
+  # PowerShell/file errors elsewhere still stop setup.
+  $ErrorActionPreference = "Continue"
+  $PSNativeCommandUseErrorActionPreference = $false
+  if (-not (Test-Path -LiteralPath $Adb -PathType Leaf)) { throw "ADB executable is missing at $Adb" }
+  $lines = @(& $Adb @Arguments 2>&1)
+  $code = $LASTEXITCODE
+  if ($null -eq $code) { throw "Could not execute ADB at $Adb" }
+  return @{
+    ExitCode = $code
+    Output = (($lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
+    Diagnostics = ($lines | Out-String).Trim()
+  }
+}
+
 
 # --------------------------------------------------------------- vm sizing ---
 # The screen is streamed by Android's *software* H.264 encoder, which runs on
@@ -81,6 +112,12 @@ $env:ANDROID_SDK_ROOT = $Sdk
 $env:ANDROID_HOME = $Sdk
 $env:ANDROID_AVD_HOME = $AvdHome
 $env:ANDROID_EMULATOR_HOME = Join-Path $Root "emulator-home"
+try {
+  Initialize-EmulatorHome $env:ANDROID_EMULATOR_HOME
+} catch {
+  Fail "Cannot prepare emulator settings folder '$env:ANDROID_EMULATOR_HOME': $($_.Exception.Message). No Android data was reset."
+}
+
 
 # ------------------------------------------------------------ prerequisites --
 if (-not (Test-Path $Emulator)) { Fail "emulator.exe is missing from the package (re-download the installer)." }
@@ -114,121 +151,114 @@ if ($accel -match "WHPX.*installed and usable" -or $accel -match "is installed a
 }
 
 # ------------------------------------------------------------- system image --
-# Primary path: the OFFICIAL resolver (sdkmanager, bundled with its own JRE).
-# Hand-parsing Google's XML manifest was the v0.1.2 bug - it silently matched
-# nothing. sdkmanager knows the correct package names, revisions and URLs.
-$Jre = Join-Path $Root "jre"
-$SdkManager = Join-Path $Sdk "cmdline-tools\latest\bin\sdkmanager.bat"
+# Resolve metadata before transferring the large archive. Download into the
+# stable application cache, never TEMP, and keep partial files across launches.
+$ImageCache = Join-Path $Root "downloads"
 $ImageRel = "system-images\android-36\google_apis_playstore\x86_64"
 $ImageDir = Join-Path $Sdk $ImageRel
-$imageIni = Join-Path $ImageDir "source.properties"
+$Node = Join-Path $Root "node\node.exe"
+$Downloader = Join-Path $Root "download-image.mjs"
 
-function Install-ImageWithSdkManager {
-  if (-not (Test-Path $SdkManager)) { Say "  (sdkmanager not bundled; using direct download)"; return $false }
-  $javaExe = Join-Path $Jre "bin\java.exe"
-  if (-not (Test-Path $javaExe)) { Say "  (bundled JRE missing; using direct download)"; return $false }
-
-  $env:JAVA_HOME = $Jre
-  $env:PATH = "$Jre\bin;$env:PATH"
-  Say "  Using the official sdkmanager (bundled JRE) ..."
-  $answers = ("y`n" * 60)
-  # Try API 36 first, then step down so any still-supported image works.
-  foreach ($pkg in @("system-images;android-36;google_apis_playstore;x86_64",
-                     "system-images;android-35;google_apis_playstore;x86_64",
-                     "system-images;android-34;google_apis_playstore;x86_64")) {
-    Say "  sdkmanager --install $pkg"
-    try {
-      $answers | & $SdkManager --sdk_root="$Sdk" "$pkg" 2>&1 | Out-Host
-    } catch {
-      Say "  sdkmanager reported: $($_.Exception.Message)"
-    }
-    $apiTag = ($pkg -split ';')[1]
-    $candidateRel = "system-images\$apiTag\google_apis_playstore\x86_64"
-    if (Test-Path (Join-Path $Sdk "$candidateRel\source.properties")) {
-      Say "  Installed $pkg"
-      return $pkg
-    }
-  }
-  return $false
+function Test-InstalledImage($dir) {
+  return ((Test-Path (Join-Path $dir "source.properties")) -and (Test-Path (Join-Path $dir "system.img")))
 }
 
-function Install-ImageByDownload {
-  # Fallback only: resolve the newest Play Store x86_64 image straight from
-  # Google's manifest, namespace-agnostic (the v0.1.2 parser assumed a layout).
-  $bases = @(
-    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml",
-    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-2.xml",
-    "https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-1.xml"
-  )
-  $found = @()
-  foreach ($b in $bases) {
-    try { [xml]$x = (New-Object System.Net.WebClient).DownloadString($b) } catch { continue }
-    $nodes = $x.SelectNodes("//*[local-name()='remotePackage']")
-    if (-not $nodes) { continue }
-    foreach ($n in $nodes) {
-      $pth = $n.GetAttribute("path")
-      if (-not $pth) { continue }
-      $found += $pth
-      if ($pth -match '^system-images;android-(\d+);google_apis_playstore;x86_64$') {
-        $arch = $n.SelectSingleNode(".//*[local-name()='archive'][*[local-name()='host-os']='windows']")
-        if (-not $arch) { $arch = $n.SelectSingleNode(".//*[local-name()='archive']") }
-        if (-not $arch) { continue }
-        $u = $arch.SelectSingleNode(".//*[local-name()='complete']/*[local-name()='url']")
-        if (-not $u) { continue }
-        return @{ api = [int]$Matches[1]; url = "https://dl.google.com/android/repository/" + $u.InnerText.Trim(); path = $pth }
+# Reuse an already installed fallback too; do not fetch API 36 again on every
+# launch of a previous API 35/34 installation. Never touch the AVD/userdata here.
+foreach ($api in @(36, 35, 34)) {
+  $rel = "system-images\android-$api\google_apis_playstore\x86_64"
+  if (Test-InstalledImage (Join-Path $Sdk $rel)) { $ImageRel = $rel; break }
+}
+$ImageDir = Join-Path $Sdk $ImageRel
+
+function Find-OfficialImage {
+  $base = "https://dl.google.com/android/repository/sys-img/google_apis_playstore/"
+  foreach ($manifest in @("sys-img2-3.xml", "sys-img2-2.xml", "sys-img2-1.xml")) {
+    try {
+      $response = Invoke-WebRequest -UseBasicParsing -Uri ($base + $manifest) -TimeoutSec 30
+      [xml]$xml = $response.Content
+    } catch { continue }
+    foreach ($api in @(36, 35, 34)) {
+      foreach ($pkg in $xml.SelectNodes("//*[local-name()='remotePackage']")) {
+        if ($pkg.GetAttribute("path") -ne "system-images;android-$api;google_apis_playstore;x86_64") { continue }
+        $channel = $pkg.SelectSingleNode("*[local-name()='channelRef']")
+        if ($channel -and $channel.GetAttribute("ref") -ne "channel-0") { continue }
+        foreach ($archive in $pkg.SelectNodes(".//*[local-name()='archive']")) {
+          $hostNode = $archive.SelectSingleNode("*[local-name()='host-os']")
+          if ($hostNode -and $hostNode.InnerText -ne "windows") { continue }
+          $complete = $archive.SelectSingleNode("*[local-name()='complete']")
+          if (-not $complete) { continue }
+          $urlNode = $complete.SelectSingleNode("*[local-name()='url']")
+          $sizeNode = $complete.SelectSingleNode("*[local-name()='size']")
+          $hashNode = $complete.SelectSingleNode("*[local-name()='checksum']")
+          if (-not $urlNode -or -not $sizeNode -or -not $hashNode) { continue }
+          $uri = [Uri]::new([Uri]($base + $manifest), $urlNode.InnerText.Trim())
+          if ($uri.Scheme -ne "https" -or $uri.Host -ne "dl.google.com") { continue }
+          $algorithm = $hashNode.GetAttribute("type").ToLower().Replace("-", "")
+          if (-not $algorithm) { $algorithm = "sha1" }
+          if ($algorithm -notin @("sha1", "sha256")) { continue }
+          return @{ api = $api; url = $uri.AbsoluteUri; size = [long]$sizeNode.InnerText;
+            checksum = $hashNode.InnerText.Trim(); algorithm = $algorithm }
+        }
       }
     }
-    break
   }
-  if ($found.Count -gt 0) {
-    Say "  Available Play Store packages: $(($found | Select-Object -First 6) -join ' , ')"
-  } else {
-    Say "  Could not read any package list from dl.google.com."
-  }
-  return $null
+  throw "Cannot resolve an official Play Store x86_64 image. Check your connection to dl.google.com and relaunch. No large download was started."
 }
 
-if (-not (Test-Path $imageIni)) {
-  Say ""
-  Say "Downloading the Android 16 + Google Play system image (one time, ~1.3 GB)..."
-  Say "  (Google's SDK licence means it cannot be bundled inside the installer.)"
-
-  $installedPkg = Install-ImageWithSdkManager
-  if ($installedPkg) {
-    $apiTag = ($installedPkg -split ';')[1]
-    $ImageRel = "system-images\$apiTag\google_apis_playstore\x86_64"
-    $ImageDir = Join-Path $Sdk $ImageRel
-    $imageIni = Join-Path $ImageDir "source.properties"
-  } else {
-    $pick = Install-ImageByDownload
-    if (-not $pick) {
-      Fail "Could not obtain the Play Store system image automatically. Open an issue with this text, or install Android Studio once and copy 'system-images' into $Sdk"
-    }
+$imageMutex = New-Object System.Threading.Mutex($false, "Local\DroidPocketImageSetup")
+$imageLockHeld = $false
+try {
+  Say "Checking for another DroidPocket image setup..."
+  try { $imageLockHeld = $imageMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $imageLockHeld = $true }
+  if (-not $imageLockHeld) { throw "Another DroidPocket setup is downloading/extracting the image. Keep that window open, or close it before relaunching." }
+if (-not (Test-InstalledImage $ImageDir)) {
+  try {
+    if (-not (Test-Path $Node) -or -not (Test-Path $Downloader)) { throw "Download helper is missing. Install the updated DroidPocket package." }
+    Say "Resolving the official Android Play Store image..."
+    $pick = Find-OfficialImage
     $ImageRel = "system-images\android-$($pick.api)\google_apis_playstore\x86_64"
     $ImageDir = Join-Path $Sdk $ImageRel
+    New-Item -ItemType Directory -Force -Path $ImageCache | Out-Null
+    Say "Android $($pick.api) + Play Store archive: $([math]::Round($pick.size / 1GB, 2)) GB."
+    Say "The archive is large; download time depends on your connection to Google."
+    Say "Interrupted downloads resume from $ImageCache when you relaunch."
+    Say "Google Android SDK terms: https://developer.android.com/studio/terms"
+    $licenseFile = Join-Path $Root ".android-sdk-terms-accepted"
+    if (-not (Test-Path $licenseFile)) {
+      $accept = Read-Host "Read and accept Google's Android SDK terms to download? [y/N]"
+      if ($accept -notmatch '^[yY]$') { throw "Download cancelled; no Android image was changed." }
+      Set-Content -Path $licenseFile -Value ([DateTime]::UtcNow.ToString("o")) -Encoding ASCII
+    }
+    # Allow room for archive + extraction + installed image. Conservative check
+    # on the actual destination volume; existing files and AVD are not deleted.
+    $drive = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($ImageCache))
+    $required = [long]([math]::Max(10GB, $pick.size * 4))
+    if ($drive.AvailableFreeSpace -lt $required) { throw "Free at least $([math]::Ceiling($required / 1GB)) GB on $($drive.Name) for download and extraction, then relaunch." }
+    $archive = Join-Path $ImageCache ("android-$($pick.api)-" + $pick.checksum + ".zip")
+    $options = @{ url = $pick.url; destination = $archive; size = $pick.size; checksum = $pick.checksum; algorithm = $pick.algorithm }
+    $optionsFile = Join-Path $ImageCache "image-download.json"
+    $options | ConvertTo-Json | Set-Content -Path $optionsFile -Encoding UTF8
+    & $Node $Downloader $optionsFile
+    if ($LASTEXITCODE -ne 0) { throw "Download interrupted. Relaunch DroidPocket to resume; do not uninstall or delete the downloads folder." }
+    $stage = Join-Path $ImageCache "extracting"
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    Say "Extracting verified archive (this can take several minutes)..."
+    Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force
+    $properties = @(Get-ChildItem -Path $stage -Filter source.properties -Recurse)
+    $src = $properties | Where-Object { Test-Path (Join-Path $_.DirectoryName "system.img") } | Select-Object -First 1
+    if (-not $src) { throw "Archive does not contain a usable image. Verified archive retained for retry." }
     New-Item -ItemType Directory -Force -Path $ImageDir | Out-Null
-    Say "  Downloading $($pick.url)"
-    $tmpZip = Join-Path $env:TEMP "droidpocket-sysimg.zip"
-    $client = New-Object System.Net.WebClient
-    $total = 0
-    Register-ObjectEvent -InputObject $client -EventName DownloadProgressChanged -Action {
-      $pct = if ($EventArgs.TotalBytesToReceive -gt 0) { [int](100 * $EventArgs.BytesReceived / $EventArgs.TotalBytesToReceive) } else { 0 }
-      if ($pct % 5 -eq 0) { Write-Host "    $pct%" }
-    } | Out-Null
-    $client.DownloadFile($pick.url, $tmpZip)
-    $tmpDir = Join-Path $env:TEMP "droidpocket-sysimg"
-    if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
-    Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
-    $src = Join-Path $tmpDir "x86_64"
-    if (-not (Test-Path $src)) { $src = (Get-ChildItem $tmpDir -Directory | Select-Object -First 1).FullName }
-    Copy-Item -Path (Join-Path $src "*") -Destination $ImageDir -Recurse -Force
-    Remove-Item -Recurse -Force $tmpDir, $tmpZip -ErrorAction SilentlyContinue
-    $imageIni = Join-Path $ImageDir "source.properties"
-  }
-
-  if (-not (Test-Path $imageIni)) { Fail "The system image finished downloading but is not readable at $ImageDir" }
-  Say "  System image ready."
+    # Write source.properties LAST. A cancelled copy must not look installed.
+    Remove-Item -LiteralPath (Join-Path $ImageDir "source.properties") -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $src.DirectoryName | Where-Object { $_.Name -ne "source.properties" } | Copy-Item -Destination $ImageDir -Recurse -Force
+    Copy-Item -LiteralPath $src.FullName -Destination (Join-Path $ImageDir "source.properties") -Force
+    Remove-Item -Recurse -Force $stage
+    Say "Android image ready. Verified archive kept for repair/reuse."
+  } catch { throw }
 }
+} catch { Fail $_.Exception.Message }
+finally { if ($imageLockHeld) { $imageMutex.ReleaseMutex() }; $imageMutex.Dispose() }
 
 # --------------------------------------------------------------------- AVD ---
 $avdDir = Join-Path $AvdHome "$AvdName.avd"
@@ -330,13 +360,16 @@ foreach ($gpuMode in $GpuCandidates) {
 if (-not $emu -or $emu.HasExited) { Fail "The emulator could not start with any GPU backend ($($GpuCandidates -join ', '))." }
 
 if (-not (Test-Path $Adb)) { Fail "adb.exe is missing from platform-tools." }
-& $Adb start-server 2>&1 | Out-Null
+$adbStart = Invoke-Adb -Arguments @("start-server")
+if ($adbStart.ExitCode -ne 0) { Fail "ADB server could not start (exit $($adbStart.ExitCode)): $($adbStart.Diagnostics)" }
 
 $booted = $false
 for ($i = 0; $i -lt 180; $i++) {
   Start-Sleep -Seconds 2
   if ($emu.HasExited) { Fail "The emulator exited. Run '$Emulator' manually to see the error." }
-  $state = (& $Adb -s emulator-5554 shell getprop sys.boot_completed 2>$null | Out-String).Trim()
+  # A temporarily offline/missing device is normal while Android boots.
+  $probe = Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "getprop", "sys.boot_completed")
+  $state = if ($probe.ExitCode -eq 0) { $probe.Output } else { "" }
   if ($i % 5 -eq 0) { Write-Host "  booting... ($([int](($i*2)) )s)" }
   if ($state -eq "1") { $booted = $true; break }
 }
@@ -353,9 +386,9 @@ if ($Panel -eq "native") {
   $panelLabel = "$Panel @ 320dpi"
 }
 Say "  Android is up. Panel $panelLabel + max media volume..."
-& $Adb -s emulator-5554 shell $panelCmd 2>&1 | Out-Null
-& $Adb -s emulator-5554 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0" 2>&1 | Out-Null
-& $Adb -s emulator-5554 shell "cmd media_session volume --stream 3 --set 15" 2>&1 | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", $panelCmd) | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0") | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "cmd media_session volume --stream 3 --set 15") | Out-Null
 
 # ------------------------------------------------------------------ bridge ---
 $Node = Join-Path $Root "node\node.exe"
@@ -384,6 +417,6 @@ try {
   & $Node $Bridge
 } finally {
   Say "Shutting down..."
-  & $Adb -s emulator-5554 emu kill 2>&1 | Out-Null
+  Invoke-Adb -Arguments @("-s", "emulator-5554", "emu", "kill") | Out-Null
   if (-not $emu.HasExited) { $emu.Kill() }
 }

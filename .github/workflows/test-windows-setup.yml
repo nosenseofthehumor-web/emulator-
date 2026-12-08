@@ -1,0 +1,25 @@
+name: Windows setup tests
+on:
+  pull_request:
+    paths:
+      - 'cloud-android/windows/**'
+      - 'tests/windowsImageDownload.test.ts'
+      - '.github/workflows/*windows*.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Parse and test setup on Windows PowerShell 5.1
+        shell: powershell
+        run: ./cloud-android/windows/test-setup.ps1
+      - name: Test resumed transfers and integrity with local HTTP fixtures
+        shell: pwsh
+        run: npx --yes tsx --test tests/windowsImageDownload.test.ts

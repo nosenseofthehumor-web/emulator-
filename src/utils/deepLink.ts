@@ -1,10 +1,12 @@
+import { rememberLocalBridge } from './localBridge';
+
 /**
  * The Windows launcher opens
  *   https://emulator-mocha.vercel.app/?bridge=ws://127.0.0.1:7860&token=abc123
  * so a double-click connects to the local emulator with no copy/paste.
  *
- * Runs before React mounts: the saved bridge URL is what the Cloud tab and the
- * lifecycle code read from localStorage, so writing it here is enough.
+ * Runs before React mounts. Loopback launcher links are tab-local and do not
+ * change cloud credentials; remote links retain the cloud session-code gate.
  */
 export function consumeBridgeDeepLink(): void {
   if (typeof window === 'undefined') return;
@@ -35,13 +37,15 @@ export function consumeBridgeDeepLink(): void {
     ws += (ws.includes('?') ? '&' : '?') + `token=${encodeURIComponent(token)}`;
   }
 
-  try {
-    localStorage.setItem('droidpocket_ws_url', ws);
-    if (token) localStorage.setItem('droidpocket_wake_key', token);
-    // Local launcher: never ask Vercel to start/stop a runner for this bridge.
-    localStorage.setItem('droidpocket_cloud_backend_v1', 'auto');
-  } catch {
-    // Ignore storage errors
+  // Never replace a cloud session's credentials with a Windows bridge token.
+  if (!rememberLocalBridge(ws)) {
+    try {
+      localStorage.setItem('droidpocket_ws_url', ws);
+      if (token) localStorage.setItem('droidpocket_wake_key', token);
+      localStorage.setItem('droidpocket_cloud_backend_v1', 'auto');
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   // Drop the parameters so a refresh does not rewrite a URL the user changed.

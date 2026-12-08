@@ -1,3 +1,4 @@
+import { getLocalBridgeUrl } from '../../utils/localBridge';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
 import { streamWorkFor } from '../../utils/streamWorkQueue';
@@ -168,7 +169,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [connectMethod, setConnectMethod] = useState<'cloud' | 'usb'>('cloud');
   const [wsUrl, setWsUrl] = useState(() => {
     try {
-      const saved = localStorage.getItem('droidpocket_ws_url');
+      const saved = (getLocalBridgeUrl() || localStorage.getItem('droidpocket_ws_url'));
       return saved && saved.trim() ? saved.trim() : DEFAULT_CLOUD_ADB_URL;
     } catch {
       return DEFAULT_CLOUD_ADB_URL;
@@ -176,14 +177,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   });
   const [wakeKey, setWakeKey] = useState(() => {
     try {
-      return localStorage.getItem('droidpocket_wake_key') || '';
+      return getLocalBridgeUrl() ? '' : localStorage.getItem('droidpocket_wake_key') || '';
     } catch {
       return '';
     }
   });
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('droidpocket_ws_url');
+      const saved = (getLocalBridgeUrl() || localStorage.getItem('droidpocket_ws_url'));
       if (saved && saved.trim() && !wsUrl.trim()) {
         setWsUrl(saved.trim());
       }
@@ -1529,7 +1530,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                       onChange={(e) => {
                         setWsUrl(e.target.value);
                         try {
-                          localStorage.setItem('droidpocket_ws_url', e.target.value);
+                          if (!getLocalBridgeUrl()) localStorage.setItem('droidpocket_ws_url', e.target.value);
                         } catch {
                           // Ignore
                         }
