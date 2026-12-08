@@ -26,6 +26,25 @@ $ProgressPreference = "SilentlyContinue"
 
 function Say($msg) { Write-Host $msg }
 
+function Invoke-Adb([string[]]$Arguments) {
+  # Windows PowerShell 5.1 turns redirected native stderr into ErrorRecords,
+  # including ADB's successful daemon startup messages. Decide success from the
+  # exit code, not the presence of stderr. Keep this preference local so actual
+  # PowerShell/file errors elsewhere still stop setup.
+  $ErrorActionPreference = "Continue"
+  $PSNativeCommandUseErrorActionPreference = $false
+  $LASTEXITCODE = $null
+  $lines = @(& $Adb @Arguments 2>&1)
+  $code = $LASTEXITCODE
+  if ($null -eq $code) { throw "Could not execute ADB at $Adb" }
+  return @{
+    ExitCode = $code
+    Output = (($lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
+    Diagnostics = ($lines | Out-String).Trim()
+  }
+}
+
+
 # --------------------------------------------------------------- vm sizing ---
 # The screen is streamed by Android's *software* H.264 encoder, which runs on
 # the guest vCPUs. Four cores cannot encode 720x1600 at 60 fps, so frames get
@@ -323,13 +342,16 @@ foreach ($gpuMode in $GpuCandidates) {
 if (-not $emu -or $emu.HasExited) { Fail "The emulator could not start with any GPU backend ($($GpuCandidates -join ', '))." }
 
 if (-not (Test-Path $Adb)) { Fail "adb.exe is missing from platform-tools." }
-& $Adb start-server 2>&1 | Out-Null
+$adbStart = Invoke-Adb -Arguments @("start-server")
+if ($adbStart.ExitCode -ne 0) { Fail "ADB server could not start (exit $($adbStart.ExitCode)): $($adbStart.Diagnostics)" }
 
 $booted = $false
 for ($i = 0; $i -lt 180; $i++) {
   Start-Sleep -Seconds 2
   if ($emu.HasExited) { Fail "The emulator exited. Run '$Emulator' manually to see the error." }
-  $state = (& $Adb -s emulator-5554 shell getprop sys.boot_completed 2>$null | Out-String).Trim()
+  # A temporarily offline/missing device is normal while Android boots.
+  $probe = Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "getprop", "sys.boot_completed")
+  $state = if ($probe.ExitCode -eq 0) { $probe.Output } else { "" }
   if ($i % 5 -eq 0) { Write-Host "  booting... ($([int](($i*2)) )s)" }
   if ($state -eq "1") { $booted = $true; break }
 }
@@ -346,9 +368,9 @@ if ($Panel -eq "native") {
   $panelLabel = "$Panel @ 320dpi"
 }
 Say "  Android is up. Panel $panelLabel + max media volume..."
-& $Adb -s emulator-5554 shell $panelCmd 2>&1 | Out-Null
-& $Adb -s emulator-5554 shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0" 2>&1 | Out-Null
-& $Adb -s emulator-5554 shell "cmd media_session volume --stream 3 --set 15" 2>&1 | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", $panelCmd) | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0") | Out-Null
+Invoke-Adb -Arguments @("-s", "emulator-5554", "shell", "cmd media_session volume --stream 3 --set 15") | Out-Null
 
 # ------------------------------------------------------------------ bridge ---
 $Node = Join-Path $Root "node\node.exe"
@@ -377,6 +399,6 @@ try {
   & $Node $Bridge
 } finally {
   Say "Shutting down..."
-  & $Adb -s emulator-5554 emu kill 2>&1 | Out-Null
+  Invoke-Adb -Arguments @("-s", "emulator-5554", "emu", "kill") | Out-Null
   if (-not $emu.HasExited) { $emu.Kill() }
 }

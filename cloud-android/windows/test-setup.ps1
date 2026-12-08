@@ -5,7 +5,7 @@ $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here "setup.ps1"), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 # Load only pure helper function definitions; never execute the launcher.
-foreach ($name in @("Test-InstalledImage", "Find-OfficialImage")) {
+foreach ($name in @("Test-InstalledImage", "Find-OfficialImage", "Invoke-Adb")) {
   $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
   if (-not $function) { throw "Missing $name" }
   Invoke-Expression $function.Extent.Text
@@ -35,3 +35,17 @@ try {
   Assert (Test-InstalledImage $temp) "Existing image should be reusable"
 } finally { Remove-Item -Recurse -Force $temp }
 Write-Host "PASS setup syntax, official manifest selection/URL/checksum and installed-image detection"
+
+# Real native stderr regression: must run in Windows PowerShell 5.1, not just
+# mocks or pwsh. Node stands in for adb.exe without launching an emulator.
+$Adb = (Get-Command node -ErrorAction Stop).Source
+$started = Invoke-Adb -Arguments @("-e", 'process.stderr.write("* daemon not running; starting now at tcp:5037\n* daemon started successfully\n"); process.exit(0)')
+Assert ($started.ExitCode -eq 0) "Successful native stderr must not terminate launcher"
+Assert ($started.Diagnostics -match "daemon") "Must retain native diagnostic messages"
+$offline = Invoke-Adb -Arguments @("-e", 'process.stderr.write("error: device offline\n"); process.exit(1)')
+Assert ($offline.ExitCode -eq 1) "Must retain real ADB failures for caller to handle"
+Assert ($offline.Output -ne "1") "stderr must not count as a successful boot result"
+$booted = Invoke-Adb -Arguments @("-e", 'console.log(1)')
+Assert ($booted.ExitCode -eq 0 -and $booted.Output -eq "1") "Boot probe must retain stdout"
+Assert ($ErrorActionPreference -eq "Stop") "Native helper must not weaken global error handling"
+Write-Host "PASS native stderr/exit-code handling, offline boot probes and preference isolation"
