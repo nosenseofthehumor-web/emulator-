@@ -1,3 +1,4 @@
+import { bridgeConnectionError, diagnoseBridgeFailure } from './bridgeConnectionError';
 import {
   Adb,
   type AdbCredentialStore,
@@ -201,42 +202,30 @@ export async function connectRemoteWsAdb(
   socket.binaryType = 'arraybuffer';
 
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      socket.close();
-      reject(new Error('WebSocket connection timed out. Ensure port 7860 is Public and bridge.mjs is running.'));
-    }, 10000);
-
-    socket.onopen = () => {
+    let settled = false, diagnosing = false;
+    const fail = (message: string) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
+      socket.onopen = null; socket.onerror = null; socket.onclose = null;
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
+      reject(new Error(message));
+    };
+    const timeout = setTimeout(() => fail(bridgeConnectionError(wsUrl, 'timeout')), 10000);
+    const diagnose = () => {
+      if (settled || diagnosing) return;
+      diagnosing = true;
+      void diagnoseBridgeFailure(wsUrl).then(fail);
+    };
+    socket.onopen = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      socket.onopen = null; socket.onerror = null; socket.onclose = null;
       resolve();
     };
-    socket.onerror = () => {
-      clearTimeout(timeout);
-      const httpUrl = wsUrl.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
-      fetch(httpUrl, { mode: 'cors', credentials: 'omit' })
-        .then(async (res) => {
-          if (!res.ok) {
-            reject(
-              new Error(
-                `Bridge returned HTTP ${res.status}. Make sure bash cloud-android/start.sh is still running in Codespaces.`
-              )
-            );
-            return;
-          }
-          reject(
-            new Error(
-              'HTTP reached the bridge, but WebSocket upgrade failed. In Codespaces Ports tab, ensure Port Protocol is HTTP (not HTTPS) and Visibility is Public.'
-            )
-          );
-        })
-        .catch(() => {
-          reject(
-            new Error(
-              'Blocked by Codespaces authentication (Port 7860 is still Private). In Codespaces Ports tab: right-click port 7860 -> Port Visibility -> Public.'
-            )
-          );
-        });
-    };
+    socket.onerror = diagnose;
+    socket.onclose = diagnose;
   });
 
   const duplex = new DuplexStreamFactory<Uint8Array, MaybeConsumable<Uint8Array>>({
