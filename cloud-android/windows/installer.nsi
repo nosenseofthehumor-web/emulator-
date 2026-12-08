@@ -19,7 +19,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !define MUI_WELCOMEPAGE_TITLE "DroidPocket for Windows"
-!define MUI_WELCOMEPAGE_TEXT "Android 16 with Google Play, streamed to your browser using your own GPU.$\r$\n$\r$\nInstalls to your user profile - no administrator rights needed.$\r$\n$\r$\nOn first launch it downloads the Play Store system image (~1.3 GB, one time) and checks that hardware virtualization is enabled."
+!define MUI_WELCOMEPAGE_TEXT "Android 16 with Google Play, streamed to your browser using your own GPU.$\r$\n$\r$\nInstalls to your user profile - no administrator rights needed.$\r$\n$\r$\nOn first launch it downloads the Play Store system image (large download, resumable) and checks that hardware virtualization is enabled."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start DroidPocket now"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchDroidPocket
