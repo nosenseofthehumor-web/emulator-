@@ -10,7 +10,7 @@ $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here "setup.ps1"), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 # Load only pure helper function definitions; never execute the launcher.
-foreach ($name in @("Test-InstalledImage", "Find-OfficialImage", "Invoke-Adb")) {
+foreach ($name in @("Test-InstalledImage", "Find-OfficialImage", "Invoke-Adb", "Initialize-EmulatorHome")) {
   $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
   if (-not $function) { throw "Missing $name" }
   Invoke-Expression $function.Extent.Text
@@ -34,6 +34,21 @@ Assert $rejected "Must reject non-Google archives"
 $temp = Join-Path ([IO.Path]::GetTempPath()) ("droidpocket-test-" + [Guid]::NewGuid().ToString("N"))
 try {
   New-Item -ItemType Directory -Path $temp | Out-Null
+  $emulatorHome = Join-Path $temp "fresh profile\emulator-home"
+  Assert (-not (Test-Path $emulatorHome)) "Fixture must start without an emulator home"
+  Initialize-EmulatorHome $emulatorHome
+  Assert (Test-Path -LiteralPath $emulatorHome -PathType Container) "Must create emulator home before startup"
+  $sentinel = Join-Path $emulatorHome "existing-settings"
+  Set-Content -LiteralPath $sentinel -Value "keep"
+  Initialize-EmulatorHome $emulatorHome
+  Assert ((Get-Content -LiteralPath $sentinel -Raw).Trim() -eq "keep") "Initialization must preserve existing settings"
+  Assert (@(Get-ChildItem -LiteralPath $emulatorHome -Force).Count -eq 1) "Must clean up only its own write probe"
+  $blocked = Join-Path $temp "not-a-directory"
+  Set-Content -LiteralPath $blocked -Value "keep"
+  $failed = $false
+  try { Initialize-EmulatorHome $blocked } catch { $failed = $true }
+  Assert $failed "An invalid emulator home must fail before starting emulator"
+  Assert ((Get-Content -LiteralPath $blocked -Raw).Trim() -eq "keep") "Must not replace a conflicting file"
   Set-Content -Path (Join-Path $temp "source.properties") -Value "test"
   Assert (-not (Test-InstalledImage $temp)) "Properties alone must not mean installed"
   Set-Content -Path (Join-Path $temp "system.img") -Value "test"
@@ -60,3 +75,5 @@ try {
 } finally { Remove-Item -LiteralPath $nativeFixture -Force }
 Assert ($ErrorActionPreference -eq "Stop") "Native helper must not weaken global error handling"
 Write-Host "PASS native stderr/exit-code handling, offline boot probes and preference isolation"
+
+Write-Host "PASS missing emulator-home creation, writable preflight and preservation of existing files"

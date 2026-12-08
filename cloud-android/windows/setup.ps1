@@ -26,6 +26,18 @@ $ProgressPreference = "SilentlyContinue"
 
 function Say($msg) { Write-Host $msg }
 
+function Initialize-EmulatorHome([string]$Directory) {
+  # Setting ANDROID_EMULATOR_HOME does not create it. The emulator needs its
+  # parent directory before creating emu-last-feature-flags.protobuf.lock.
+  [System.IO.Directory]::CreateDirectory($Directory) | Out-Null
+  $probe = Join-Path $Directory (".write-check-" + [Guid]::NewGuid().ToString("N"))
+  try {
+    [System.IO.File]::WriteAllText($probe, "")
+  } finally {
+    if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Force -ErrorAction Stop }
+  }
+}
+
 function Invoke-Adb([string[]]$Arguments) {
   # Windows PowerShell 5.1 turns redirected native stderr into ErrorRecords,
   # including ADB's successful daemon startup messages. Decide success from the
@@ -100,6 +112,12 @@ $env:ANDROID_SDK_ROOT = $Sdk
 $env:ANDROID_HOME = $Sdk
 $env:ANDROID_AVD_HOME = $AvdHome
 $env:ANDROID_EMULATOR_HOME = Join-Path $Root "emulator-home"
+try {
+  Initialize-EmulatorHome $env:ANDROID_EMULATOR_HOME
+} catch {
+  Fail "Cannot prepare emulator settings folder '$env:ANDROID_EMULATOR_HOME': $($_.Exception.Message). No Android data was reset."
+}
+
 
 # ------------------------------------------------------------ prerequisites --
 if (-not (Test-Path $Emulator)) { Fail "emulator.exe is missing from the package (re-download the installer)." }
