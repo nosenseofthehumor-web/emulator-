@@ -65,6 +65,11 @@ try {
           }
         }};
       };
+      if (location.search.includes('local')) {
+        const { rememberLocalBridge } = await import('/src/utils/localBridge.ts');
+        rememberLocalBridge('ws://127.0.0.1:7860/?token=fixture');
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      }
       const { WebAdbScreenPanel } = await import('/src/components/webadb/WebAdbScreenPanel.tsx');
       const noop = () => {};
       const adb = { async framebuffer() { throw new Error('Mock screenshot unavailable'); }, subprocess: { noneProtocol: { async spawnWaitText(command) {
@@ -87,7 +92,7 @@ try {
         adb, deviceInfo: { model: 'Touch test', androidVersion: '16', screenWidth: 720, screenHeight: 1600, transportKind: 'cloud' },
         connecting: false, connectStep: '', connectError: null, cloudBackendMode: 'actions', autoStopPolicy: 'manual', wholeScreen: true,
         onChangeCloudBackendMode: noop, onChangeAutoStopPolicy: noop, onToggleWholeScreen: noop,
-        onConnectUsb: noop, onConnectWs: noop, onDisconnect: () => { window.__disconnectedDisplay = {...window.__display}; }, onFilesDropped: noop
+        onStopCloud: noop, onConnectUsb: noop, onConnectWs: noop, onDisconnect: () => { window.__disconnectedDisplay = {...window.__display}; }, onFilesDropped: noop
       })));
     </script></body></html>` }));
   await page.goto(`${origin}/__touch-test`);
@@ -372,6 +377,23 @@ try {
   assert.equal(await page.locator('option[value="scrcpy-native720"]').count(), 0);
   assert.equal(await page.locator('option[value="scrcpy-detail"]').count(), 0);
   assert.ok(await page.evaluate(() => !window.__shell.some(c => /^wm (size|density) /.test(c))), 'physical phone must not receive panel mutations');
+  await page.goto(`${origin}/__touch-test?local`);
+  // Even a local viewer initially hidden must start and keep one session alive.
+  await page.waitForFunction(() => window.__liveSessions === 1 && !document.body.innerText.includes('Starting stream'));
+  assert.equal(await page.getByRole('button', { name: 'Stop Cloud', exact: true }).count(), 0);
+  const localStarts = await page.evaluate(() => window.__sessions.length);
+  for (const hidden of [false, true, false]) {
+    await page.evaluate(hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => window.__liveSessions), 1);
+    assert.equal(await page.evaluate(() => window.__sessions.length), localStarts, 'local tab switch must not restart encoder');
+  }
+  await page.getByRole('button', { name: 'Pause stream', exact: true }).click();
+  await page.waitForFunction(() => window.__liveSessions === 0);
+  console.log('PASS local mode: hidden startup and tab switches keep the stream; Stop Cloud hidden; manual pause works.');
   assert.deepEqual(errors, []);
   console.log('PASS Detail cleanup: restore before Disconnect callback and on React unmount; physical-device selector excluded and no panel mutation.');
 
