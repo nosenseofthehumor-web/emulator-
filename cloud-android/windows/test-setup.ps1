@@ -39,13 +39,19 @@ Write-Host "PASS setup syntax, official manifest selection/URL/checksum and inst
 # Real native stderr regression: must run in Windows PowerShell 5.1, not just
 # mocks or pwsh. Node stands in for adb.exe without launching an emulator.
 $Adb = (Get-Command node -ErrorAction Stop).Source
-$started = Invoke-Adb -Arguments @("-e", 'process.stderr.write("* daemon not running; starting now at tcp:5037\n* daemon started successfully\n"); process.exit(0)')
-Assert ($started.ExitCode -eq 0) "Successful native stderr must not terminate launcher"
-Assert ($started.Diagnostics -match "daemon") "Must retain native diagnostic messages"
-$offline = Invoke-Adb -Arguments @("-e", 'process.stderr.write("error: device offline\n"); process.exit(1)')
-Assert ($offline.ExitCode -eq 1) "Must retain real ADB failures for caller to handle"
-Assert ($offline.Output -ne "1") "stderr must not count as a successful boot result"
-$booted = Invoke-Adb -Arguments @("-e", 'console.log(1)')
-Assert ($booted.ExitCode -eq 0 -and $booted.Output -eq "1") "Boot probe must retain stdout"
+$nativeFixture = Join-Path ([IO.Path]::GetTempPath()) ("droidpocket-native-" + [Guid]::NewGuid().ToString("N") + ".cjs")
+try {
+  Set-Content -Path $nativeFixture -Encoding ASCII -Value 'process.stderr.write("* daemon not running; starting now at tcp:5037\n* daemon started successfully\n"); process.exit(0)'
+  $started = Invoke-Adb -Arguments @($nativeFixture)
+  Assert ($started.ExitCode -eq 0) "Successful native stderr must not terminate launcher"
+  Assert ($started.Diagnostics -match "daemon") "Must retain native diagnostic messages"
+  Set-Content -Path $nativeFixture -Encoding ASCII -Value 'process.stderr.write("error: device offline\n"); process.exit(1)'
+  $offline = Invoke-Adb -Arguments @($nativeFixture)
+  Assert ($offline.ExitCode -eq 1) "Must retain real ADB failures for caller to handle"
+  Assert ($offline.Output -ne "1") "stderr must not count as a successful boot result"
+  Set-Content -Path $nativeFixture -Encoding ASCII -Value 'console.log(1)'
+  $booted = Invoke-Adb -Arguments @($nativeFixture)
+  Assert ($booted.ExitCode -eq 0 -and $booted.Output -eq "1") "Boot probe must retain stdout"
+} finally { Remove-Item -LiteralPath $nativeFixture -Force }
 Assert ($ErrorActionPreference -eq "Stop") "Native helper must not weaken global error handling"
 Write-Host "PASS native stderr/exit-code handling, offline boot probes and preference isolation"
