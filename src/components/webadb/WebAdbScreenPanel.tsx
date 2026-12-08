@@ -199,7 +199,8 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [lastActiveMode, setLastActiveMode] = useState<Exclude<StreamMode, 'paused'>>(() =>
     isScrcpyWebCodecsSupported() ? preferredStreamMode() : 'fb-5'
   );
-  const [viewerHidden, setViewerHidden] = useState(() => document.hidden);
+  const isLocalSession = Boolean(getLocalBridgeUrl());
+  const [viewerHidden, setViewerHidden] = useState(() => !isLocalSession && document.hidden);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
@@ -627,6 +628,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, deviceTypeKnown, displayTarget, viewerHidden]);
 
   useEffect(() => {
+    // Local Windows streams stay connected across tab switches. Only cloud
+    // sessions suspend their encoder to save runner CPU.
+    if (isLocalSession) return;
     const onVisibility = () => {
       setViewerHidden(document.hidden);
       // A 2D canvas may be reused, but a fresh mount also isolates any late
@@ -639,7 +643,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [autoRung]);
+  }, [autoRung, isLocalSession]);
 
   // Only Auto may change quality. Manual modes remain pinned, including during
   // congestion; silently switching them to Auto breaks the user's selection.
@@ -1365,7 +1369,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               Disconnect
             </button>
 
-            {deviceInfo?.transportKind === 'cloud' && onStopCloud && (
+            {!isLocalSession && deviceInfo?.transportKind === 'cloud' && onStopCloud && (
               <button
                 type="button"
                 disabled={stoppingCloud}
