@@ -33,7 +33,7 @@ function Invoke-Adb([string[]]$Arguments) {
   # PowerShell/file errors elsewhere still stop setup.
   $ErrorActionPreference = "Continue"
   $PSNativeCommandUseErrorActionPreference = $false
-  $LASTEXITCODE = $null
+  if (-not (Test-Path -LiteralPath $Adb -PathType Leaf)) { throw "ADB executable is missing at $Adb" }
   $lines = @(& $Adb @Arguments 2>&1)
   $code = $LASTEXITCODE
   if ($null -eq $code) { throw "Could not execute ADB at $Adb" }
