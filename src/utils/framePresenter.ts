@@ -33,13 +33,14 @@ export class FramePresenter<T extends Closable> {
     if (this.scheduled === null) this.scheduled = this.scheduler.request(this.present);
   }
 
-  dispose() {
-    this.disposed = true;
+  clear() {
     if (this.scheduled !== null) this.scheduler.cancel(this.scheduled);
     this.scheduled = null;
     this.pending?.close();
     this.pending = null;
   }
+
+  dispose() { this.disposed = true; this.clear(); }
 
   private present = () => {
     this.scheduled = null;

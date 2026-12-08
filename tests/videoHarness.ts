@@ -1,4 +1,4 @@
-import { WebCodecsVideoDecoder } from '@yume-chan/scrcpy-decoder-webcodecs';
+import { LiveVideoDecoder } from '../src/utils/liveVideoDecoder';
 import { ScrcpyVideoCodecId } from '@yume-chan/scrcpy';
 import { CanvasVideoRenderer } from '../src/utils/videoRenderer';
 
@@ -19,7 +19,7 @@ export async function runVideoSmoke(fixtures: Fixture[]) {
       onPresented: () => onDraw?.(),
       onError: (error) => { drawError = error; },
     });
-    const decoder = new WebCodecsVideoDecoder({
+    const decoder = new LiveVideoDecoder({
       codec: ScrcpyVideoCodecId.H264,
       hardwareAcceleration: 'prefer-software',
       renderer,
@@ -47,6 +47,8 @@ export async function runVideoSmoke(fixtures: Fixture[]) {
         if (canvas.width !== fixture.width || canvas.height !== fixture.height) throw new Error('Rotation/FHD dimensions were not applied');
         const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
         if (!pixels.some((value, i) => i % 4 !== 3 && value > 30)) throw new Error('Decoded display is black');
+        const snapshot = await decoder.snapshot();
+        if (!snapshot || snapshot.type !== 'image/png' || snapshot.size < 32) throw new Error('Decoded screenshot capture failed');
         results.push({ width: canvas.width, height: canvas.height, frames: drawn });
       }
       await nextPaint();
@@ -84,4 +86,37 @@ export async function runPresentationBurst() {
     const red = output.getContext('2d')!.getImageData(0, 0, 1, 1).data[0];
     return { beforePaint, afterPaint, coalesced, red };
   } finally { renderer.dispose(); }
+}
+
+/** Real compressed-frame burst: preserve dependencies and PTS with bounded submission. */
+export async function runDecodeBurst(fixture: Fixture) {
+  const canvas = document.createElement('canvas');
+  let failure: unknown;
+  const renderer = new CanvasVideoRenderer(canvas, {
+    onError: error => { failure = error; },
+  });
+  const timestamps: number[] = [];
+  const draw = renderer.draw.bind(renderer);
+  renderer.draw = frame => { timestamps.push(frame.timestamp); draw(frame); };
+  const decoder = new LiveVideoDecoder({
+    codec: ScrcpyVideoCodecId.H264, hardwareAcceleration: 'prefer-software',
+    renderer, onError: error => { failure = error; },
+  });
+  const writer = decoder.writable.getWriter();
+  try {
+    await writer.write({ type: 'configuration', data: bytes(fixture.configuration) });
+    for (let i = 0; i < fixture.packets.length; i++) {
+      const pts = BigInt(i * 100000);
+      await writer.write({ type: 'data', data: bytes(fixture.packets[i]), keyframe: i === 0, pts });
+    }
+    const deadline = performance.now() + 8000;
+    while (decoder.framesRendered < fixture.packets.length) {
+      if (failure) throw failure;
+      if (performance.now() > deadline) throw new Error('Real H.264 burst failed to produce every frame');
+      await nextPaint();
+    }
+    await nextPaint();
+    if (failure) throw failure;
+    return { timestamps, queueSize: decoder.queueSize, presented: renderer.framesPresented };
+  } finally { renderer.dispose(); decoder.dispose(); writer.releaseLock(); }
 }

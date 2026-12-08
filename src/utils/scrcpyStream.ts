@@ -2,6 +2,7 @@ import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
 import { CanvasVideoRenderer } from './videoRenderer';
+import { LiveVideoDecoder } from './liveVideoDecoder';
 import { StreamClock } from './streamClock';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
@@ -10,9 +11,6 @@ import {
   type ScrcpyControlMessageWriter,
   type ScrcpyMediaStreamPacket,
 } from '@yume-chan/scrcpy';
-import {
-  WebCodecsVideoDecoder,
-} from '@yume-chan/scrcpy-decoder-webcodecs';
 import {
   isWebCodecsOpusSupported,
   playScrcpyAudio,
@@ -24,7 +22,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-3';
+export const STREAM_ENGINE_VERSION = 'live-canvas-6';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -55,7 +53,7 @@ function uint8ArrayToStream(bytes: Uint8Array): AdbReadableStream<MaybeConsumabl
 
 export interface ScrcpySession {
   client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>>;
-  decoder: WebCodecsVideoDecoder;
+  decoder: LiveVideoDecoder;
   readonly framesPresented: number;
   controller: ScrcpyControlMessageWriter | undefined;
   /** Call from a click/touch so the browser allows sound to start. */
@@ -63,7 +61,7 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'detail';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
@@ -102,7 +100,7 @@ export interface StartScrcpyOptions {
 }
 
 export function isScrcpyWebCodecsSupported(): boolean {
-  return WebCodecsVideoDecoder.isSupported;
+  return LiveVideoDecoder.isSupported;
 }
 
 const PRESETS: Record<
@@ -188,6 +186,12 @@ const PRESETS: Record<
     maxFps: 25,
     codecOpts: 'i-frame-interval=1,max-bframes=0,priority=0',
   },
+  detail: {
+    maxSize: 0,
+    videoBitRate: 6_000_000,
+    maxFps: 20,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
   safe: {
     maxSize: 960,
     videoBitRate: 2_000_000,
@@ -224,57 +228,6 @@ export function bridgeHost(): string {
   }
 }
 
-export interface HostStat {
-  cpus: number;
-  busyPct: number;
-  load: number[];
-  procs: Array<{ name: string; vcpu: number }>;
-}
-
-/**
- * Ask the bridge for the runner's own CPU usage.
- *
- * The guest cannot see this: with `-gpu swiftshader_indirect` every pixel is
- * rasterised in the emulator process on the host, so "the guest is 38% idle"
- * says nothing about whether the runner is saturated. Returns null when the
- * bridge is older than the endpoint, or is not reachable.
- */
-export async function fetchHostStat(timeoutMs = 5000): Promise<HostStat | null> {
-  if (typeof localStorage === 'undefined') return null;
-  let raw = '';
-  try {
-    raw = localStorage.getItem('droidpocket_ws_url') || '';
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  let url: URL;
-  try {
-    url = new URL(raw.replace(/^ws/, 'http'));
-  } catch {
-    return null;
-  }
-  const token = url.searchParams.get('token') || '';
-  url.pathname = '/hoststat';
-  url.search = '';
-  url.hash = '';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url.toString(), {
-      headers: token ? { 'X-Bridge-Token': token } : {},
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    return data && data.ok ? (data as HostStat) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export type StreamPresetMode =
   | 'scrcpy-auto'
   | 'scrcpy-turbo'
@@ -284,7 +237,8 @@ export type StreamPresetMode =
   | 'scrcpy-fast'
   | 'scrcpy-hd'
   | 'scrcpy-display'
-  | 'scrcpy-1080p';
+  | 'scrcpy-1080p'
+  | 'scrcpy-detail';
 
 const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-auto',
@@ -296,6 +250,7 @@ const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-hd',
   'scrcpy-display',
   'scrcpy-1080p',
+  'scrcpy-detail',
 ];
 
 /**
@@ -327,7 +282,12 @@ export function isCrispMode(mode: string): mode is CrispMode {
  */
 export const SHARP_PANEL = { size: '720x1600', density: '320' };
 
-/** Longest side the encoder is asked for by this preset; 0 means native. */
+/** Native quality comparisons must fail visibly instead of silently resizing. */
+export function presetAllowsDownsize(preset: ScrcpyPreset): boolean {
+  return preset !== 'detail';
+}
+
+/** Longest side requested; 0 means native. */
 export function presetMaxSize(preset: ScrcpyPreset): number {
   return PRESETS[preset].maxSize;
 }
@@ -422,6 +382,7 @@ export function presetForMode(
     const rung = Math.max(0, Math.min(ladder.length - 1, Math.round(autoRung)));
     return ladder[rung].preset;
   }
+  if (mode === 'scrcpy-detail') return 'detail';
   if (isCrispMode(mode)) return 'crisp';
   if (mode === 'scrcpy-display' || mode === 'scrcpy-1080p') return 'fhd';
   if (mode === 'scrcpy-hd') return 'hd';
@@ -464,7 +425,7 @@ export async function startScrcpySession({
   onError,
   onStats,
 }: StartScrcpyOptions): Promise<ScrcpySession> {
-  if (!WebCodecsVideoDecoder.isSupported) {
+  if (!LiveVideoDecoder.isSupported) {
     throw new Error('Browser WebCodecs VideoDecoder is not supported.');
   }
 
@@ -496,6 +457,8 @@ export async function startScrcpySession({
     videoCodec: 'h264',
     maxFps: cfg.maxFps,
     maxSize: cfg.maxSize,
+    // scrcpy otherwise silently retries a smaller encoder surface on failure.
+    downsizeOnError: presetAllowsDownsize(preset),
     videoBitRate: cfg.videoBitRate,
     ...(lowLatencyCodecOpts && cfg.codecOpts ? { videoCodecOptions: cfg.codecOpts } : {}),
     powerOn: true,
@@ -507,7 +470,7 @@ export async function startScrcpySession({
   });
 
   let client: AdbScrcpyClient<AdbScrcpyOptions3_3_3<true>> | undefined;
-  let decoder: WebCodecsVideoDecoder | undefined;
+  let decoder: LiveVideoDecoder | undefined;
   let renderer: CanvasVideoRenderer | undefined;
   let removeResizeListener: (() => void) | undefined;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
@@ -564,10 +527,11 @@ export async function startScrcpySession({
       onError: failStream,
     });
     const liveRenderer = renderer;
-    decoder = new WebCodecsVideoDecoder({
+    decoder = new LiveVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer: liveRenderer,
       hardwareAcceleration: decoderAcceleration,
+      onError: failStream,
     });
 
     removeResizeListener = decoder.sizeChanged(({ width, height }) => {
@@ -576,9 +540,7 @@ export async function startScrcpySession({
       }
     });
 
-    // Real decoded frame rate. Android's encoder drops frames (rather than
-    // slowing down) when it cannot keep up, so this is the honest measurement
-    // of whether the chosen quality is actually sustainable.
+    // Count completed canvas presentations, not decoder callbacks.
     if (onStats) {
       let lastFrames = liveRenderer.framesPresented;
       let lastCoalesced = liveRenderer.framesCoalesced;
@@ -591,7 +553,8 @@ export async function startScrcpySession({
         const now = performance.now();
         const elapsed = (now - lastAt) / 1000;
         if (elapsed < 0.2) return;
-        if (document.hidden || suspended) {
+        const visibilityReset = document.hidden || suspended;
+        if (visibilityReset) {
           suspended = document.hidden;
           lastFrames = liveRenderer.framesPresented;
           lastCoalesced = liveRenderer.framesCoalesced;
@@ -599,8 +562,7 @@ export async function startScrcpySession({
           lastRx = rxPackets;
           lastBytes = rxBytes;
           lastAt = now;
-          clock.reset();
-          lagMs = 0;
+          if (visibilityReset) { clock.reset(); lagMs = 0; }
           return;
         }
         const frames = liveRenderer.framesPresented;
@@ -626,6 +588,7 @@ export async function startScrcpySession({
           height: decoder?.height ?? 0,
           kbps,
           lagMs,
+
         });
       }, 1000);
     }

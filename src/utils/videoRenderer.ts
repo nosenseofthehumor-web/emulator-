@@ -1,6 +1,6 @@
 import { FramePresenter, type PaintScheduler } from './framePresenter';
 
-/** Direct VideoFrame drawing, bounded to one latest frame per display refresh. */
+/** Direct VideoFrame drawing, bounded to the latest frame per display refresh. */
 export class CanvasVideoRenderer {
   private readonly context: CanvasRenderingContext2D;
   private readonly presenter: FramePresenter<VideoFrame>;
@@ -16,10 +16,11 @@ export class CanvasVideoRenderer {
     if (!context) throw new Error('Unable to create the video display canvas.');
     this.context = context;
     context.imageSmoothingEnabled = true;
-    this.presenter = new FramePresenter((frame) => {
+    const paint = (frame: VideoFrame) => {
       this.setSize(frame.displayWidth, frame.displayHeight);
       this.context.drawImage(frame, 0, 0);
-    }, options.onPresented, options.onError, options.scheduler);
+    };
+    this.presenter = new FramePresenter(paint, options.onPresented, options.onError, options.scheduler);
   }
 
   setSize(width: number, height: number) {
@@ -28,10 +29,10 @@ export class CanvasVideoRenderer {
   }
 
   draw(frame: VideoFrame) {
-    // The decoder owns/closes the original. A cheap clone lets the display
-    // coalesce output without retaining a growing queue of native frames.
     this.presenter.push(frame.clone());
   }
+
+  reset() { this.presenter.clear(); }
 
   dispose() { this.presenter.dispose(); }
 }

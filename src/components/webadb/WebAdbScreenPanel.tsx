@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
+import { streamWorkFor } from '../../utils/streamWorkQueue';
+import { DETAIL_PANEL, nativeDisplayFor } from '../../utils/nativeDisplayTest';
 import { withDeadline } from '../../utils/asyncDeadline';
 import { TouchQueue } from '../../utils/touchQueue';
-import { collectGameGraphicsDiagnostics } from '../../utils/gameGraphicsDiagnostics';
-import { collectPlaybackDiagnostics } from '../../utils/playbackDiagnostics';
 import { DecodeHealth, StreamRecovery, displayPanel } from '../../utils/streamStability';
 import {
   AndroidKeyCode,
@@ -12,13 +12,10 @@ import {
   ScrcpyPointerId,
 } from '@yume-chan/scrcpy';
 import {
-  Activity,
-  Clapperboard,
   Camera,
   ChevronLeft,
   Circle,
   Cloud,
-  Copy,
   Sparkles,
   FolderOpen,
   HardDriveUpload,
@@ -49,10 +46,8 @@ import {
   CRISP_PANELS,
   MIN_SMOOTH_FPS,
   SHARP_PANEL,
-  STREAM_ENGINE_VERSION,
   bridgeHost,
   isCrispMode,
-  fetchHostStat,
   isScrcpyWebCodecsSupported,
   presetForMode,
   presetMaxSize,
@@ -93,6 +88,7 @@ type StreamMode =
   | 'scrcpy-hd'
   | 'scrcpy-display'
   | 'scrcpy-1080p'
+  | 'scrcpy-detail'
   | 'fb-5'
   | 'fb-12'
   | 'paused';
@@ -202,6 +198,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const [lastActiveMode, setLastActiveMode] = useState<Exclude<StreamMode, 'paused'>>(() =>
     isScrcpyWebCodecsSupported() ? preferredStreamMode() : 'fb-5'
   );
+  const [viewerHidden, setViewerHidden] = useState(() => document.hidden);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [streamNote, setStreamNote] = useState('');
@@ -212,7 +209,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   const recoveryRef = useRef(new StreamRecovery());
   const decoderFallbackRef = useRef(0);
   const lastStreamErrorRef = useRef('');
-  const [isEmulator, setIsEmulator] = useState(false);
+  const [emulatorProbe, setEmulatorProbe] = useState<{ device: Adb | null; known: boolean; emulator: boolean }>({ device: null, known: false, emulator: false });
+  const deviceTypeKnown = emulatorProbe.device === adb && emulatorProbe.known;
+  const isEmulator = deviceTypeKnown && emulatorProbe.emulator;
   const [displayTarget, setDisplayTarget] = useState(() => displayPanel(
     window.screen.width, window.screen.height, window.devicePixelRatio,
   ));
@@ -238,25 +237,12 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     return saved ? Math.min(saved.rung, saved.ceiling) : AUTO_START_RUNG;
   });
   const governorRef = useRef<QualityGovernor | null>(null);
-  // Live copy of the latest stats: the motion test samples this faster than React
-  // re-renders, and the doctor reads it at print time so its `stream:` line
-  // describes the session as it is when the line is written, not as it was when
-  // Doctor was pressed ~15 s earlier.
-  const latestStatsRef = useRef<StreamStats | null>(null);
-  // True while the doctor is driving the screen itself. Its injected swipes look
-  // exactly like a user drag, and feeding them to the governor meant that
-  // pressing "Doctor" could cost a rung of sharpness.
-  const probingRef = useRef(false);
   // Finger moves since the last stats tick: lets the governor tell a busy screen
   // (judge fps) from an idle one (do not).
   const dragMovesRef = useRef(0);
   // Bumped after the Android panel is resized so the stream reconnects at the
   // new resolution instead of waiting for the next manual change.
   const [panelNonce, setPanelNonce] = useState(0);
-  const [doctorOpen, setDoctorOpen] = useState(false);
-  const [doctorReport, setDoctorReport] = useState('');
-  const [doctorBusy, setDoctorBusy] = useState(false);
-  const [doctorCopied, setDoctorCopied] = useState(false);
   const [sharpenEnabled, setSharpenEnabled] = useState(() => {
     try {
       return localStorage.getItem('droidpocket_sharpen') === '1';
@@ -338,7 +324,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (now - sample.at >= 1000) {
         const stats: StreamStats = { kind: 'capture', fps: Math.round(sample.frames * 1000 / (now - sample.at)),
           rx: 0, skipped: 0, kbps: 0, lagMs: 0, w: dims.width, h: dims.height };
-        latestStatsRef.current = stats;
         setStreamStats(stats);
         captureSampleRef.current = { frames: 0, at: now };
       }
@@ -360,21 +345,36 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   useEffect(() => {
     if (!adb) return;
     let cancelled = false;
-    setIsEmulator(false);
+    setEmulatorProbe({ device: adb, known: false, emulator: false });
     void withDeadline(runAdbShell(adb, 'getprop ro.kernel.qemu'), 5000, 'Device type probe timed out.')
       .then((value) => {
         if (!cancelled) {
-          setIsEmulator(value.trim() === '1');
+          setEmulatorProbe({ device: adb, known: true, emulator: value.trim() === '1' });
           setLadder(autoLadder(value.trim() === '1'));
         }
       })
       .catch(() => {
-        if (!cancelled) setLadder(AUTO_LADDER_CAPPED);
+        if (!cancelled) {
+          setEmulatorProbe({ device: adb, known: true, emulator: false });
+          setLadder(AUTO_LADDER_CAPPED);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [adb]);
+
+  // This lease spans decoder retries/audio changes, but ends on leaving Detail mode, pausing, changing device or unmounting. All display mutations
+  // share its queue so a late startup command cannot overwrite restoration.
+  const nativeDisplayMode = streamMode === 'scrcpy-detail' ? streamMode : null;
+  useEffect(() => {
+    if (!adb || !nativeDisplayMode) return;
+    const display = nativeDisplayFor(adb, (command) => runAdbShell(adb, command));
+    return () => {
+      void withDeadline(display.release(), 15000, 'Display restore timed out; keep the bridge connected and retry.')
+        .catch((error) => setMirrorError(`Native display: ${error instanceof Error ? error.message : String(error)}`));
+    };
+  }, [adb, nativeDisplayMode]);
 
   useEffect(() => { captureRequestRef.current = null; }, [adb]);
   useEffect(() => {
@@ -383,10 +383,13 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
   }, [adb, streamMode]);
 
   useEffect(() => {
-    latestStatsRef.current = null;
     setStreamStats(null);
     captureSampleRef.current = { frames: 0, at: performance.now() };
     if (!adb || streamMode === 'paused') return;
+    if (viewerHidden) {
+      setStreamNote('Viewer hidden: streaming stopped to save runner CPU. Your selected quality resumes when this tab is visible.');
+      return;
+    }
 
     if (isScrcpyMode) {
       setVideoFailed(false);
@@ -452,8 +455,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         decoderFallbackRef.current = Math.min(2, decoderFallbackRef.current + 1);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
-        if (active) void active.dispose();
-        latestStatsRef.current = null;
+        if (active) void streamWorkFor(adb).enqueue(() => active.dispose()).catch(() => undefined);
         setStreamStats(null);
         if (delay === null) { stopVideo(reason); return; }
         setStreamNote(`Video interrupted (${reason}). Reconnecting in ${delay / 1000}s…`);
@@ -468,28 +470,44 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       };
       canvas.addEventListener('contextlost', onContextLost);
 
+      const work = streamWorkFor(adb);
       const run = async () => {
+        if (cancelled) return;
         // A 1:1 rung only looks 1:1 if Android renders at the streamed size, so
         // set the panel before the session starts. Two plain commands, because
         // this transport cannot be trusted with shell metacharacters.
-        const wantedPanel = streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel
+        const wantedPanel = streamMode === 'scrcpy-detail' ? DETAIL_PANEL
+          : streamMode === 'scrcpy-auto' ? ladder[autoRung]?.panel
           : isEmulator && streamMode === 'scrcpy-1080p' ? displayPanel(0, 0, 1, true)
           : isEmulator && streamMode === 'scrcpy-display' ? displayTarget
           : isEmulator && isCrispMode(streamMode) ? CRISP_PANELS[streamMode]
           : isEmulator ? SHARP_PANEL
           : undefined;
-        // Apply inside this cancellable startup, never in a separate unbounded
-        // selector callback. Android panel settings persist between page loads.
-        // Do not resize a physical phone for display-fit/FHD modes.
-        if (wantedPanel && !cancelled) {
-          try {
-            await withDeadline(runAdbShell(adb, `wm size ${wantedPanel.size}`), 5000,
-              'Display-size command timed out.', startup.signal);
-            await withDeadline(runAdbShell(adb, `wm density ${wantedPanel.density}`), 5000,
-              'Display-density command timed out.', startup.signal);
-          } catch {
-            // Best effort: the stream still starts at whatever the panel is.
+        // Native test is strict: do not claim success if Android rejects the
+        // panel, and never touch physical phones. Other modes keep best effort.
+        const native = streamMode === 'scrcpy-detail';
+        if (native && !deviceTypeKnown) {
+          setStreamNote('Checking emulator device type…');
+          return;
+        }
+        if (native && !isEmulator) {
+          stopVideo('Native detail modes require a confirmed emulator.');
+          return;
+        }
+        const display = nativeDisplayFor(adb, (command) => runAdbShell(adb, command));
+        try {
+          await withDeadline(display.configure(native, wantedPanel, () => cancelled), 15000,
+            'Display configuration timed out; queued restoration waits for pending shell commands.', startup.signal);
+        } catch (error) {
+          if (cancelled) return;
+          if (native || display.needsRestore) {
+            stopVideo(shortError(error));
+            void display.release()
+              .catch((restoreError) => setMirrorError(`Display restore failed: ${shortError(restoreError)}`));
+            return;
           }
+          // Best effort for existing modes; display queue still serializes late
+          // commands and will not let them race a future native-test snapshot.
         }
         // Every decoder attempt gets a newly mounted canvas. A failed renderer
         // must never leave a context or late draw attached to the next attempt.
@@ -530,24 +548,26 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   kbps: stats.kbps,
                   lagMs: stats.lagMs,
                 };
-                latestStatsRef.current = next;
                 setStreamStats(next);
               }
             },
           });
           if (cancelled || recovering) {
-            void session.dispose();
+            await session.dispose();
             return;
           }
           scrcpySessionRef.current = session;
+          lastStreamErrorRef.current = '';
           // Warm-up starts at the first drawn frame, not before a potentially
           // long server upload/codec startup. Recovery gets a new warm-up too.
           governorRef.current?.restart(autoRung, performance.now());
           decoderFallbackRef.current = i;
           setMirrorError(null);
-          setStreamNote(i === 0
-            ? (basePreset === 'fhd' ? 'Display/FHD mode: up to 1920px. Software-rendered cloud frame rate is not guaranteed.' : '')
-            : `Running in ${attempt.label} mode.`);
+          setStreamNote(basePreset === 'detail'
+            ? `Detail · native 536×1168 · 20 FPS requested · 6 Mbps · no downscale. Pause before closing/reloading to restore previous display. Use one viewer; live performance depends on runner load.${i > 0 ? ` Decoder: ${attempt.label}.` : ''}`
+            : i === 0
+              ? (basePreset === 'fhd' ? 'Display/FHD mode: up to 1920px. Software-rendered cloud frame rate is not guaranteed.' : '')
+              : `Running in ${attempt.label} mode.`);
           return;
         } catch (err) {
           if (cancelled || recovering) return;
@@ -562,7 +582,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
           } else stopVideo(error);
         }
       };
-      void run();
+      void work.enqueue(run).catch((error) => stopVideo(shortError(error)));
 
       return () => {
         cancelled = true;
@@ -573,11 +593,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         touchQueueRef.current = null;
         pointerDownRef.current = null;
         setTouchIndicator(null);
-        latestStatsRef.current = null;
         setStreamStats(null);
         const active = scrcpySessionRef.current;
         scrcpySessionRef.current = null;
-        if (active) void active.dispose();
+        if (active) void streamWorkFor(adb).enqueue(() => active.dispose()).catch(() => undefined);
       };
     }
 
@@ -604,11 +623,15 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       if (timer) clearTimeout(timer);
     };
 
-  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, displayTarget]);
+  }, [adb, audioEnabled, streamMode, captureFrame, panelNonce, autoRung, ladder, recoveryNonce, isEmulator, deviceTypeKnown, displayTarget, viewerHidden]);
 
   useEffect(() => {
     const onVisibility = () => {
+      setViewerHidden(document.hidden);
+      // A 2D canvas may be reused, but a fresh mount also isolates any late
+      // renderer callback from the suspended session.
       if (!document.hidden) {
+        setRecoveryNonce((value) => value + 1);
         governorRef.current?.restart(autoRung, performance.now());
         dragMovesRef.current = 0;
       }
@@ -641,8 +664,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     if (!gov || !streamStats || streamStats.kind !== 'video' || streamMode !== 'scrcpy-auto' || !scrcpySessionRef.current || document.hidden) return;
     const moves = dragMovesRef.current;
     dragMovesRef.current = 0;
-    // A probe is not evidence about the user's experience (see probingRef).
-    if (probingRef.current) return;
     const decision = gov.sample({
       fps: streamStats.fps,
       rx: streamStats.rx,
@@ -665,365 +686,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     saveAutoQuality(bridgeHost(), { rung: gov.rung, ceiling: gov.ceiling });
     setAutoRung(gov.rung);
   }, [streamStats, isScrcpyMode, streamMode, ladder]);
-
-  /**
-   * Frames per second the Android compositor actually presents.
-   *
-   * `dumpsys SurfaceFlinger --latency` reports the last ~128 present timestamps
-   * for one layer; the interesting column is the middle one (actual present).
-   * Compares against decoded fps to say which half of the pipeline is the
-   * bottleneck. Returns a sentence, never throws — this is a probe.
-   */
-  const measureCompositorFps = useCallback(async (): Promise<string> => {
-    if (!adb) return 'unavailable (no device)';
-    const sh = async (cmd: string, timeoutMs = 8000) => {
-      try {
-        return await Promise.race([
-          runAdbShell(adb, cmd),
-          new Promise<string>((resolve) => setTimeout(() => resolve(''), timeoutMs)),
-        ]);
-      } catch {
-        return '';
-      }
-    };
-
-    const parse = (raw: string): number => {
-      // First line is the refresh period; the rest are triples of nanosecond
-      // timestamps, padded with zeros when unused.
-      const rows = raw
-        .split(/\r?\n/)
-        .slice(1)
-        .map((line) => line.trim().split(/\s+/).map(Number))
-        .filter((cols) => cols.length >= 3 && cols[1] > 0);
-      if (rows.length < 5) return 0;
-      const present = rows.map((cols) => cols[1]).sort((a, b) => a - b);
-      const uniq: number[] = [];
-      for (const t of present) if (!uniq.length || t > uniq[uniq.length - 1]) uniq.push(t);
-      if (uniq.length < 5) return 0;
-      const spanSec = (uniq[uniq.length - 1] - uniq[0]) / 1e9;
-      if (spanSec <= 0) return 0;
-      return Math.round((uniq.length - 1) / spanSec);
-    };
-
-    let fps = parse(await sh('dumpsys SurfaceFlinger --latency'));
-    if (!fps) {
-      // Newer builds need an explicit layer. Prefer the app layer the user is
-      // actually looking at; the display layer over-reports (it just re-blits).
-      const list = await sh('dumpsys SurfaceFlinger --list');
-      const candidates = list
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l && !l.includes("'") && !l.includes('"'))
-        .filter((l) => /SurfaceView|Application|Scrcpy|com\.android\.(?!systemui)/i.test(l));
-      for (const layer of candidates.slice(0, 3)) {
-        // Double quotes, never single: this transport wraps the whole command in
-        // single quotes, so an embedded ' ends the wrapper and the device shell
-        // receives a truncated command. That is why every quoting attempt so far
-        // came back empty, and why commands without quotes always worked.
-        fps = parse(await sh(`dumpsys SurfaceFlinger --latency "${layer}"`));
-        if (fps) break;
-      }
-    }
-    if (!fps) {
-      return 'unavailable on this build (SurfaceFlinger --latency reports no frame timestamps); see motion: below';
-    }
-
-    const decoded = streamStats?.fps ?? 0;
-    const verdict =
-      decoded > 0 && fps >= decoded + 5
-        ? ' -> the compositor is producing more frames than we deliver: the in-guest encoder is the bottleneck'
-        : decoded > 0 && decoded >= fps - 2
-          ? ' -> the compositor is the ceiling; a faster encoder would not help'
-          : '';
-    return `${fps} fps${verdict}`;
-  }, [adb, streamStats?.fps]);
-
-  /**
-   * Guest CPU attribution, sampled over a few seconds.
-   *
-   * This is the number that decides "move the encoder to the host". If
-   * media.swcodec (Codec2's software H.264) is burning multiple vCPUs while the
-   * picture is 7 fps, the encoder is the wall and x264 on the runner host would
-   * genuinely help. If it is surfaceflinger (SwiftShader rasterisation instead),
-   * a faster encoder changes nothing and the fix is a smaller panel.
-   *
-   * /proc/stat and /proc/<pid>/stat are used directly because `dumpsys
-   * media.codec` does not exist on Android 16 and `top -o` is not portable.
-   */
-  const measureGuestCpu = useCallback(async (): Promise<string> => {
-    if (!adb) return 'unavailable (no device)';
-    const sh = async (cmd: string, timeoutMs = 6000) => {
-      try {
-        return await Promise.race([
-          runAdbShell(adb, cmd),
-          new Promise<string>((resolve) => setTimeout(() => resolve(''), timeoutMs)),
-        ]);
-      } catch {
-        return '';
-      }
-    };
-
-    // Plain commands only — no pipes, no $(...), no quotes. `runAdbShell` may go
-    // through the no-shell subprocess protocol, where a command string is split
-    // on whitespace and never sees a shell, so anything clever silently returns
-    // the literal text. All arithmetic happens here instead.
-    const jiffies = (stat: string): number => {
-      const close = stat.lastIndexOf(')');
-      if (close < 0) return 0;
-      const f = stat.slice(close + 1).trim().split(/\s+/).map(Number);
-      // After "pid (comm)" the next field is state, so utime/stime are 11/12.
-      return (f[11] || 0) + (f[12] || 0);
-    };
-
-    const snapshot = async () => {
-      const stat = await sh('cat /proc/stat');
-      const cpuLine = stat.split(/\r?\n/).find((l) => l.startsWith('cpu ')) || '';
-      const fields = cpuLine.trim().split(/\s+/).slice(1).map(Number);
-      const total = fields.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
-      const idle = (fields[3] || 0) + (fields[4] || 0);
-      const procs: Record<string, number> = {};
-      for (const name of ['media.swcodec', 'surfaceflinger', 'system_server']) {
-        const pid = (await sh(`pidof ${name}`)).trim().split(/\s+/)[0];
-        if (!/^\d+$/.test(pid)) continue;
-        procs[name] = jiffies(await sh(`cat /proc/${pid}/stat`));
-      }
-      return { total, idle, procs, raw: cpuLine.slice(0, 80) };
-    };
-
-    const a = await snapshot();
-    if (!a.total) return `unavailable (no /proc/stat: ${a.raw || 'empty'})`;
-    const startedAt = performance.now();
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    const b = await snapshot();
-    const secs = (performance.now() - startedAt) / 1000;
-    const dTotal = b.total - a.total;
-    if (dTotal <= 0 || secs <= 0) return 'unavailable (no CPU jiffies elapsed)';
-
-    // USER_HZ is 100 on Android, and /proc/stat's total already sums every CPU.
-    const cpus = Math.max(1, Math.round(dTotal / secs / 100));
-    const busyPct = Math.round((100 * (dTotal - (b.idle - a.idle))) / dTotal);
-    const parts: string[] = [];
-    for (const name of ['media.swcodec', 'surfaceflinger', 'system_server']) {
-      const d = (b.procs[name] ?? 0) - (a.procs[name] ?? 0);
-      if (d > 0) parts.push(`${name} ${(d / secs / 100).toFixed(1)} vCPU`);
-    }
-    const head = `busy ${busyPct}% of ${cpus} vCPU`;
-    if (!parts.length) {
-      return `${head} · neither codec nor compositor sampled (guest may be idle)`;
-    }
-    return `${head} · ${parts.join(' · ')} · process CPU samples do not establish the graphics/encoder bottleneck`;
-  }, [adb]);
-
-  /**
-   * The pipeline's real ceiling, measured instead of inferred.
-   *
-   * The fps chip counts decoded frames, which for video is the *video's* frame
-   * rate — a 25 fps sports feed reports 25 fps whether the pipeline could do 25
-   * or 60. Swiping forces the app to redraw every frame, so the rate during a
-   * drag is the pipeline's own limit. This drives the screen for a few seconds
-   * and reports the peak, which is the number that decides whether a preset is
-   * "too slow" or the content simply is not moving faster.
-   */
-  const measureMotionFps = useCallback(async (): Promise<string> => {
-    if (!adb) return 'unavailable (no device)';
-    if (!isScrcpyMode) return 'unavailable (not a video stream)';
-    const w = frameSize?.w || 360;
-    const h = frameSize?.h || 800;
-    const x = Math.round(Math.min(w, h) / 2);
-    const short = Math.max(w, h);
-    const samples: number[] = [];
-    const startedAt = performance.now();
-    let upward = true;
-    probingRef.current = true;
-    try {
-      while (performance.now() - startedAt < 4500) {
-        const y1 = upward ? Math.round(short * 0.75) : Math.round(short * 0.25);
-        const y2 = upward ? Math.round(short * 0.25) : Math.round(short * 0.75);
-        await sendDeviceSwipe(adb, x, y1, x, y2, 140);
-        upward = !upward;
-        const fps = latestStatsRef.current?.fps ?? 0;
-        if (fps > 0) samples.push(fps);
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    } catch {
-      // Swipes are best effort; whatever we sampled still counts.
-    } finally {
-      probingRef.current = false;
-      // The probe generated drags the governor was told to ignore; hand it a
-      // clean slate so those moves cannot leak into the next real sample.
-      dragMovesRef.current = 0;
-      governorRef.current?.restart(governorRef.current.rung, performance.now());
-    }
-    if (!samples.length) return 'unavailable (no fps samples during the motion test)';
-    const peak = Math.max(...samples);
-    const sorted = [...samples].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    const limit =
-      peak >= 40
-        ? ' -> the pipeline can reach this; slower readings are the content, not the machine'
-        : ' -> observed during this probe; not a proven performance ceiling';
-    return `peak ${peak} fps / median ${median} fps while swiping${limit}`;
-  }, [adb, isScrcpyMode, frameSize?.h, frameSize?.w]);
-
-  /**
-   * Facts, not guesses. The 7 fps vs 27 fps cliff between 0.29 MP and 0.65 MP
-   * frames is either an unaccelerated guest (CPU emulated in software) or a
-   * healthy guest hitting the software encoder's ceiling. A guest CPU
-   * throughput number separates the two in one reading.
-   */
-  const runGameGraphicsDoctor = useCallback(async () => {
-    if (!adb || doctorBusy) return;
-    setDoctorBusy(true);
-    setDoctorCopied(false);
-    setDoctorReport('Collecting eFootball graphics diagnostics. Keep the game error dialog open…');
-    try {
-      setDoctorReport(await collectGameGraphicsDiagnostics((command) => runAdbShell(adb, command)));
-    } catch (error) {
-      setDoctorReport(`Game diagnostics failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setDoctorBusy(false);
-    }
-  }, [adb, doctorBusy]);
-
-  const runPlaybackDoctor = useCallback(async () => {
-    if (!adb || doctorBusy) return;
-    setDoctorBusy(true);
-    setDoctorReport('Reading playback/network settings and scoped errors. No app restart or data reset…');
-    try {
-      setDoctorReport(await collectPlaybackDiagnostics((command) => runAdbShell(adb, command)));
-    } catch (error) {
-      setDoctorReport(`Playback diagnostics failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally { setDoctorBusy(false); }
-  }, [adb, doctorBusy]);
-
-  const runDoctor = useCallback(async () => {
-    if (!adb || doctorBusy) return;
-    setDoctorBusy(true);
-    setDoctorReport('Collecting...');
-    const probe = async (label: string, command: string, timeoutMs = 8000) => {
-      try {
-        const out = await Promise.race([
-          runAdbShell(adb, command),
-          new Promise<string>((resolve) => setTimeout(() => resolve('<timed out>'), timeoutMs)),
-        ]);
-        return `${label}: ${out.trim().replace(/\s*\n\s*/g, ' | ') || '(empty)'}`;
-      } catch (err) {
-        return `${label}: <${err instanceof Error ? err.message : String(err)}>`;
-      }
-    };
-    const lines: string[] = [`stream-engine: ${STREAM_ENGINE_VERSION} · direct VideoFrame canvas · sharpening ${sharpenEnabled ? 'on' : 'off'}`];
-    lines.push(await probe('android', 'getprop ro.build.version.release; getprop ro.product.cpu.abi; getprop ro.kernel.qemu'));
-    // Device identity for compatibility troubleshooting. These properties alone
-    // cannot identify why Play Store excludes a particular app; graphics support,
-    // native translation, certification, and publisher rules can also matter.
-    lines.push(
-      await probe(
-        'device',
-        'getprop ro.product.model; getprop ro.product.device; getprop ro.product.cpu.abilist; getprop ro.build.fingerprint; getprop ro.build.version.sdk'
-      )
-    );
-    lines.push(await probe('egl', 'getprop ro.hardware.egl; getprop ro.kernel.qemu.gles'));
-    // Android's advertised maximum is useful for game filtering, but is not
-    // proof that a real ES 3.1 EGL context or all game-required features work.
-    lines.push(await probe('gles-advertised', 'getprop ro.opengles.version'));
-    lines.push(await probe('gles-context', 'dumpsys SurfaceFlinger | sed -n "/GLES: /p"'));
-
-    // `sed -n '1,20p'` rather than `grep -m`: grep exits early on a `-m` match,
-    // which makes dumpsys report "Failed to write ... Broken pipe" onto stderr
-    // and pollute the report.
-    lines.push(
-      await probe(
-        'compositor',
-        "dumpsys SurfaceFlinger | sed -n '/GLES/,+2p' | sed -n '1,12p'"
-      )
-    );
-    // The decisive number for "should we encode on the host instead?". Two
-    // different things bound the picture, and they need opposite fixes:
-    //   - the compositor stops producing frames  -> SwiftShader rasterisation is
-    //     the ceiling; a faster encoder would change nothing,
-    //   - the compositor keeps up but we decode fewer -> the in-guest software
-    //     encoder is the ceiling; moving H.264 to the runner host would help.
-    const produced = await measureCompositorFps();
-    lines.push(`produced: ${produced}`);
-    lines.push(`motion: ${await measureMotionFps()}`);
-    const asked = presetMaxSize(presetForMode(streamMode, autoRung, ladder));
-    if (asked > 0 && (streamStats?.w ?? 0) > 0) {
-      const delivered = Math.max(streamStats?.w ?? 0, streamStats?.h ?? 0);
-      if (delivered > asked + 8) {
-        lines.push(
-          `note: asked the encoder for max ${asked}px but it is delivering ${delivered}px — max_size is not being honoured after a rotation`
-        );
-      }
-    }
-    lines.push(`cpu: ${await measureGuestCpu()}`);
-    const hostStat = await fetchHostStat();
-    lines.push(
-      hostStat
-        ? `host: busy ${hostStat.busyPct}% of ${hostStat.cpus} vCPU · ${
-            hostStat.procs.map((p) => `${p.name} ${p.vcpu} vCPU`).join(' · ') ||
-            'no emulator sample'
-          } · load ${hostStat.load.join(' ')}`
-        : 'host: unavailable (bridge did not answer /hoststat — it predates the endpoint; restart the runner)'
-    );
-    if (streamMode === 'scrcpy-crisp-l') {
-      lines.push(
-        'note: Crisp L (540x1200, 0.65 MP) was once measured at 7-8 fps, but that cliff did not reproduce — 0.74 MP later held 26 fps. Treat a slow reading here as suspect and re-run the doctor.'
-      );
-    }
-    lines.push(await probe('webview', 'dumpsys package com.google.android.webview | grep -m 1 versionName'));
-    lines.push(await probe('chrome', 'dumpsys package com.android.chrome | grep -m 1 versionName'));
-    lines.push(await probe('android-id', 'settings get secure android_id'));
-    // Guest CPU throughput: ~1 GB/s+ means the guest really is virtualised,
-    // low hundreds of MB/s means it is being emulated in software.
-    lines.push(
-      await probe(
-        'guest-cpu',
-        'dd if=/dev/zero of=/dev/null bs=1M count=400 2>&1 | tail -n 1',
-        20000
-      )
-    );
-    // `dumpsys media.codec` does not exist on Android 16; the codec process does.
-    lines.push(await probe('codec-process', 'pidof media.swcodec'));
-    lines.push(
-      await probe('display', 'dumpsys display | grep refreshRate | sed -n 1,3p')
-    );
-    const host = bridgeHost();
-    lines.push(
-      `bridge: ${host || '(unknown)'} · ${/^(127\.0\.0\.1|localhost)/.test(host) ? 'LOCAL PC (has a GPU)' : 'REMOTE runner (software GPU)'}`
-    );
-    lines.push(
-      `browser: ${navigator.userAgent.slice(0, 120)}`
-    );
-    // Panel is probed here, immediately before the stream stats are read, not
-    // at the top of the report: the report takes ~15 s of probing, and a panel
-    // probed at the start could be the previous mode's panel (the session that
-    // applies the new one starts after the probe). Sampling them back-to-back
-    // keeps the two lines describing the same session.
-    lines.push(await probe('panel', 'wm size; wm density'));
-    // Read the live stats, not the `streamStats` closure: that state was captured
-    // when Doctor was pressed, and the report takes ~15 s to build. Printing the
-    // press-time snapshot next to a motion test measured 15 s later produced
-    // contradictions (a stale 14 fps beside a live 25 fps) that looked like a
-    // pipeline fault when the stream had simply recovered in the meantime.
-    const liveMode = streamModeRef.current;
-    const expectedKind = liveMode.startsWith('scrcpy-') ? 'video' : 'capture';
-    const liveStats = latestStatsRef.current?.kind === expectedKind ? latestStatsRef.current : null;
-    if (lastStreamErrorRef.current) lines.push(`last-video-error: ${lastStreamErrorRef.current}`);
-    if (liveMode === 'scrcpy-display' || liveMode === 'scrcpy-1080p') {
-      lines.push(`display-target: ${liveMode === 'scrcpy-1080p' ? '1080x1920' : displayTarget.size} · local browser decoding/display; remote Android rendering`);
-    }
-    lines.push(
-      `stream: ${liveMode}${liveMode === 'scrcpy-auto' ? ` (rung ${autoRung}: ${ladder[autoRung].label})` : ''} · ${
-        liveStats
-          ? liveStats.kind === 'capture'
-            ? `${liveStats.fps} captured fps / ${liveStats.w}x${liveStats.h} · screenshot fallback (not live video)`
-            : `${liveStats.fps} fps / ${liveStats.rx} pkt / ${liveStats.kbps} kbps / ${liveStats.w}x${liveStats.h} / lag ${Math.round(liveStats.lagMs)} ms / skipped ${liveStats.skipped}`
-          : 'no session'
-      }`
-    );
-    setDoctorReport(lines.join('\n'));
-    setDoctorBusy(false);
-  }, [adb, doctorBusy, streamMode, streamStats, autoRung, ladder, measureCompositorFps, measureGuestCpu, measureMotionFps, displayTarget, sharpenEnabled]);
 
   const getVideoDimensions = useCallback(() => {
     const canvas = canvasRef.current;
@@ -1412,7 +1074,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       <div
         className={
           wholeScreen
-            ? 'h-11 px-4 bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-between gap-3 shrink-0'
+            ? 'min-h-11 py-1 px-3 bg-slate-950/90 border-b border-slate-800/80 flex flex-wrap gap-1 items-center justify-between gap-3 shrink-0'
             : 'w-full flex flex-wrap items-center justify-between gap-2 mb-3 px-1'
         }
       >
@@ -1431,10 +1093,10 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
         </div>
 
         {adb && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isScrcpyMode && streamStats && streamStats.fps > 0 && (
+          <div className="flex flex-wrap justify-end items-center gap-1.5 min-w-0 max-w-full">
+            {isScrcpyMode && streamStats && (
               <span
-                title={`Presented ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames not presented (includes intentional coalescing) · ${streamStats.kbps} kbit/s · ${Math.round(streamStats.lagMs)} ms behind${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
+                title={`Presented ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames not presented (includes intentional coalescing) · ${streamStats.kbps} kbit/s · ${streamStats.rx > 0 ? `${Math.round(streamStats.lagMs)} ms arrival drift` : 'no new packets · drift may be stale'}${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
                   streamStats.fps >= targetFpsForMode(streamMode) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
@@ -1487,31 +1149,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                 <Sparkles className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setDoctorOpen(true);
-                void runDoctor();
-              }}
-              title="Device diagnostics (why is it slow?)"
-              aria-label="Device diagnostics"
-              className={`p-1.5 rounded-lg border ${
-                wholeScreen
-                  ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-            </button>
-            {adb && (
-              <button type="button" disabled={doctorBusy}
-                onClick={() => { setDoctorOpen(true); void runPlaybackDoctor(); }}
-                title="Read-only YouTube/playback network diagnostics. No swipe test or app restart."
-                aria-label="Playback diagnostics"
-                className="p-1.5 rounded-lg border border-slate-600 text-slate-400 hover:text-emerald-400 disabled:opacity-50">
-                <Clapperboard className="w-3.5 h-3.5" />
-              </button>
-            )}
             <select
               aria-label="Stream quality"
               title="Only Auto changes quality automatically. Manual modes keep your selected resolution."
@@ -1543,6 +1180,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   <option value="scrcpy-turbo">60 FPS · Turbo (720)</option>
                   <option value="scrcpy-fast">25 FPS · Sharp (1.3k)</option>
                   <option value="scrcpy-hd">25 FPS · HD (native)</option>
+                  {isEmulator && <option value="scrcpy-detail">Detail · 536×1168 · up to 20 FPS (lower load)</option>}
                   {isEmulator && <option value="scrcpy-display">Display fit · up to 1080p</option>}
                   {isEmulator && <option value="scrcpy-1080p">1080p · 1920×1080 landscape · up to 25 FPS</option>}
                 </>
@@ -1704,7 +1342,19 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
 
             <button
               type="button"
-              onClick={onDisconnect}
+              onClick={async () => {
+                if (adb) {
+                  setStreamMode('paused');
+                  try {
+                    await withDeadline(nativeDisplayFor(adb, (command) => runAdbShell(adb, command)).release(),
+                      15000, 'Display restoration timed out. Keep the bridge connected and retry Disconnect.');
+                  } catch (error) {
+                    setMirrorError(error instanceof Error ? error.message : String(error));
+                    return;
+                  }
+                }
+                onDisconnect();
+              }}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium text-red-500 border ${
                 wholeScreen
                   ? 'bg-slate-900 border-slate-700 hover:bg-red-950/50'
@@ -1983,72 +1633,6 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
                   enabled={sharpenEnabled && isScrcpyMode}
                   getFrameCount={getDecodedFrameCount}
                 />
-                {doctorOpen && (
-                  <div
-                    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-                    onClick={() => setDoctorOpen(false)}
-                  >
-                    <div
-                      className="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-3xl max-h-[80vh] flex flex-col shadow-2xl"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-700">
-                        <span className="text-xs font-semibold text-slate-200">
-                          Device diagnostics
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void runDoctor()}
-                            disabled={doctorBusy}
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                          >
-                            {doctorBusy ? 'Running...' : 'Re-run'}
-                          </button>
-                          <button type="button" onClick={() => void runPlaybackDoctor()} disabled={doctorBusy}
-                            title="Read clock, network settings and scoped YouTube/Chrome errors. No account or app-data changes."
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50">
-                            Playback / network
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void runGameGraphicsDoctor()}
-                            disabled={doctorBusy}
-                            title="Read eFootball build, CPU translation and graphics logs. Keep the game error dialog open. Does not restart the game."
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                          >
-                            Game graphics
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard
-                                ?.writeText(doctorReport)
-                                .then(() => {
-                                  setDoctorCopied(true);
-                                  setTimeout(() => setDoctorCopied(false), 1500);
-                                })
-                                .catch(() => {});
-                            }}
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-600 text-white hover:bg-emerald-500"
-                          >
-                            {doctorCopied ? 'Copied' : 'Copy'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDoctorOpen(false)}
-                            className="px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700"
-                          >
-                            Close
-                          </button>
-                        </div>
-                      </div>
-                      <pre className="flex-1 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-emerald-300 whitespace-pre-wrap break-words">
-                        {doctorReport || 'Collecting...'}
-                      </pre>
-                    </div>
-                  </div>
-                )}
                 {touchIndicator && (
                   <div
                     className="absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 border-emerald-400/80 bg-emerald-400/20 pointer-events-none"
