@@ -41,7 +41,6 @@ try {
       const { createRoot } = (await import('${reactDomPath}')).default;
       window.__writes = []; window.__releases = []; window.__active = 0; window.__peak = 0; window.__blocked = false;
       window.__liveSessions = 0; window.__peakSessions = 0; window.__blockDispose = false; window.__disposeWaiters = []; window.__blockStart = false; window.__startWaiters = [];
-      window.__presentationModes = []; window.__interactions = [];
       window.__display = { size: null, density: null };
       window.__sessions = []; window.__failNext = 0; window.__commits = 0; window.__shell = [];
       window.__startSession = async (options) => {
@@ -49,11 +48,11 @@ try {
         window.__sessions.push(options); window.__latest = options;
         if (window.__failNext-- > 0) throw new Error('Simulated decoder failure');
         if (window.__blockStart) await new Promise(resolve => window.__startWaiters.push(resolve));
-        const [w, h] = options.preset === 'native720' ? [720, 1560] : options.preset === 'detail' ? [536, 1168] : [720, 1600];
+        const [w, h] = options.preset === 'detail' ? [536, 1168] : [720, 1600];
         canvas.width = w; canvas.height = h; onResize(w, h);
         window.__peakSessions = Math.max(window.__peakSessions, ++window.__liveSessions);
         let disposePromise;
-        return { decoder: {framesRendered: 1}, resumeAudio() {}, setPresentationMode(mode) { window.__presentationModes.push(mode); }, interact(active) { window.__interactions.push(active); }, dispose() {
+        return { decoder: {framesRendered: 1}, resumeAudio() {}, dispose() {
           return disposePromise ??= (async () => {
             if (window.__blockDispose) await new Promise(resolve => window.__disposeWaiters.push(resolve));
             window.__liveSessions--;
@@ -200,11 +199,6 @@ try {
   assert.deepEqual(await page.evaluate(n => window.__sessions.slice(n).map(s => s.preset), detailStart), ['detail', 'detail', 'detail']);
   assert.deepEqual(await page.evaluate(() => window.__display), { size: '536x1168', density: '240' });
   assert.equal(await page.evaluate(() => localStorage.getItem('droidpocket_stream_quality')), 'scrcpy-detail');
-  const beforePresentation = await page.evaluate(() => window.__sessions.length);
-  await page.locator('select[aria-label="Presentation mode"]').selectOption('playback');
-  await page.waitForFunction(() => window.__presentationModes.at(-1) === 'playback');
-  assert.equal(await page.evaluate(() => window.__sessions.length), beforePresentation, 'presentation switch must not restart guest encoder');
-  assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-detail');
   const detailBounds = await canvas.boundingBox();
   await page.evaluate(() => { window.__writes = []; });
   await page.mouse.move(detailBounds.x + detailBounds.width / 2, detailBounds.y + detailBounds.height / 2);
@@ -218,30 +212,10 @@ try {
   assert.ok(Math.abs(detailTouches[0].pointerX - 268) <= 2 && Math.abs(detailTouches[0].pointerY - 584) <= 2);
   assert.ok(detailTouches.some(s => s.action === 2 && s.pointerX > detailTouches[0].pointerX), 'small Detail drag reaches guest at native coordinates');
 
-  assert.deepEqual(await page.evaluate(() => window.__interactions.slice(-2)), [true, false], 'touch temporarily bypasses playout delay');
-  await page.evaluate(() => window.__latest.onStats({fps: 1, rx: 1, skipped: 0, width: 536, height: 1168, kbps: 100, lagMs: 20}));
-  await page.locator('select[aria-label="Presentation mode"]').selectOption('live');
-  await page.waitForFunction(() => window.__presentationModes.at(-1) === 'live');
-  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
-  await page.getByText('presented: no fresh video samples within 15s', { exact: false }).waitFor();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.evaluate(async () => {
-    const { PipelineProbe } = await import('/src/utils/pipelineProbe.ts');
-    for (let i = 0; i < 3; i++) {
-      const probe = new PipelineProbe();
-      probe.input(0, 0n); probe.input(50, 50000n); probe.output(55, 52); probe.present(60, 5, 1);
-      window.__latest.onStats({fps: 20, rx: 20, skipped: 0, width: 536, height: 1168, kbps: 4500, lagMs: 20, pipeline: probe.sample(0, 'prefer-hardware')});
-    }
-  });
-  const beforeQuick = await page.evaluate(() => window.__shell.length);
-  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
-  await page.getByText('Quick stream report · read-only · no motion/CPU stress test', { exact: false }).waitFor();
-  await page.getByText('mean 20 fps', { exact: false }).waitFor();
-  await page.getByText('decode submit→output', { exact: false }).waitFor();
-  await page.getByText('recent stage maxima (ms): source gap 50 · input gap 50', { exact: false }).waitFor();
-  assert.deepEqual(await page.evaluate(n => window.__shell.slice(n), beforeQuick), ['wm size', 'wm density'], 'default Doctor must not swipe or run CPU benchmarks');
-  assert.ok(await page.getByText('20 fps · 6 Mbps · maxSize=0', { exact: false }).count());
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Device diagnostics', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Playback diagnostics', exact: true }).count(), 0);
+  assert.equal(await page.locator('select[aria-label="Presentation mode"]').count(), 0);
+  assert.equal(await page.locator('option[value="scrcpy-native720"]').count(), 0);
   await page.evaluate(() => window.__latest.onStats({fps: 0, rx: 0, skipped: 0, width: 536, height: 1168, kbps: 0, lagMs: 18831}));
   await page.getByText('0 fps', { exact: true }).waitFor();
   assert.equal(await page.locator('select[aria-label="Stream quality"]').inputValue(), 'scrcpy-detail');
@@ -281,7 +255,7 @@ try {
   await page.evaluate(() => { window.__blockDispose = false; window.__disposeWaiters.shift()(); });
   await page.waitForFunction(n => window.__sessions.length === n + 2 && window.__latest.preset === 'fhd' && window.__liveSessions === 1, beforeLate);
   assert.equal(await page.evaluate(() => window.__peakSessions), 1);
-  console.log('PASS Detail: pinned 3-attempt native panel, read-only quick report, visible 0-fps badge, hidden encoder suspension/resume, serialized slow teardown; peak live mock encoders = 1.');
+  console.log('PASS Detail: pinned native panel, visible 0-fps badge, hidden encoder suspension/resume, serialized slow teardown; peak live mock encoders = 1.');
 
   // Reversible native panel test through real component lifecycle. These are
   // mock guest commands, not measurements of an actual emulator's frame rate.
@@ -289,26 +263,25 @@ try {
     window.__failNext = 2;
     return window.__sessions.length;
   });
-  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-native720');
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-detail');
   await page.waitForFunction(n => window.__sessions.length === n + 3 && !document.body.innerText.includes('Starting stream'), nativeStart);
-  assert.deepEqual(await page.evaluate(n => window.__sessions.slice(n).map(s => s.preset), nativeStart), ['native720', 'native720', 'native720'], 'native mode must never silently retry with safe/downscaled video');
-  assert.deepEqual(await page.evaluate(() => window.__display), { size: '720x1560', density: '300' });
-  assert.notEqual(await page.evaluate(() => localStorage.getItem('droidpocket_stream_quality')), 'scrcpy-native720', 'experiment requires explicit opt-in on each page load');
+  assert.deepEqual(await page.evaluate(n => window.__sessions.slice(n).map(s => s.preset), nativeStart), ['detail', 'detail', 'detail'], 'native mode must never silently retry with safe/downscaled video');
+  assert.deepEqual(await page.evaluate(() => window.__display), { size: '536x1168', density: '240' });
   await page.getByRole('button', { name: 'Pause stream', exact: true }).click();
   await page.waitForFunction(() => window.__display.size === '1080x1920' && window.__display.density === '480');
   await page.getByRole('button', { name: 'Resume stream', exact: true }).click();
-  await page.waitForFunction(() => window.__display.size === '720x1560' && document.querySelector('canvas[tabindex="0"]')?.height === 1560);
+  await page.waitForFunction(() => window.__display.size === '536x1168' && document.querySelector('canvas[tabindex="0"]')?.height === 1168);
   // Touch still uses native decoded dimensions, not old FHD coordinates.
   const nativeBounds = await canvas.boundingBox();
   await page.evaluate(() => { window.__writes = []; });
   await page.mouse.click(nativeBounds.x + nativeBounds.width / 2, nativeBounds.y + nativeBounds.height / 2);
   await page.waitForFunction(() => window.__writes.at(-1)?.action === 1);
   const nativeTouch = await page.evaluate(() => window.__writes.at(-1));
-  assert.ok(Math.abs(nativeTouch.pointerX - 360) <= 2);
-  assert.ok(Math.abs(nativeTouch.pointerY - 780) <= 2);
+  assert.ok(Math.abs(nativeTouch.pointerX - 268) <= 2);
+  assert.ok(Math.abs(nativeTouch.pointerY - 584) <= 2);
   await page.locator('select[aria-label="Stream quality"]').selectOption('fb-5');
   await page.waitForFunction(() => window.__display.size === '1080x1920' && window.__display.density === '480');
-  console.log('PASS native720: verified panel request, 3 pinned decoder attempts, pause/resume and screenshot-exit restore previous size/density; no saved experimental preference.');
+  console.log('PASS Detail restoration: verified panel request, 3 pinned decoder attempts, pause/resume and screenshot-exit restore previous size/density; manual preference retained.');
 
   // The session controller above was mocked. Separately exercise REAL H.264
   // WebCodecs decoding, drawing, rotation, Full HD and repeated disposal.
@@ -325,34 +298,10 @@ try {
     return runDecodeBurst(fixture);
   }, fixtures[0]);
   assert.deepEqual(decodeBurst.timestamps, fixtures[0].packets.map((_, i) => i * 100000), 'real H.264 decode must retain encoder timestamp intervals');
-  assert.equal(decodeBurst.sample.decoded, fixtures[0].packets.length);
-  assert.ok(decodeBurst.sample.queuePeak <= 3, 'real WebCodecs submission must stay bounded');
+  assert.equal(decodeBurst.timestamps.length, fixtures[0].packets.length);
+  assert.ok(decodeBurst.queueSize <= 3, 'real WebCodecs submission must stay bounded');
   assert.ok(decodeBurst.presented > 0);
   console.log('PASS bounded native H.264 burst: all reference-dependent frames decoded, PTS preserved, native submission queue <=3; decoded screenshots also validated.');
-
-  const paced = await page.evaluate(async fixture => {
-    const { runPacedVideo } = await import('/tests/videoHarness.ts');
-    return runPacedVideo(fixture);
-  }, fixtures[0]);
-  assert.equal(paced.decoded, 3); assert.equal(paced.dropped, 0); assert.equal(paced.queued, 0);
-  assert.ok(paced.paints[1] - paced.paints[0] >= 25 && paced.paints[2] - paced.paints[1] >= 25, 'real compressed arrival burst must be paced, not painted as a burst');
-  const audioSmoke = await page.evaluate(async () => (await import('/tests/videoHarness.ts')).runAudioPlayoutSmoke());
-  assert.equal(audioSmoke.videoTarget, 120); assert.equal(audioSmoke.before, 0);
-  assert.equal(audioSmoke.during, 0.5); assert.equal(audioSmoke.second, 0.25); assert.equal(audioSmoke.after, 0);
-  const heartbeat = await page.evaluate(async () => {
-    const { PipelineProbe } = await import('/src/utils/pipelineProbe.ts');
-    const { observeBrowserScheduling } = await import('/src/utils/browserScheduling.ts');
-    const probe = new PipelineProbe(), stop = observeBrowserScheduling(probe);
-    try {
-      await new Promise(r => setTimeout(r, 120));
-      const until = performance.now() + 200;
-      while (performance.now() < until) {} // Controlled local browser stall, no Android connection.
-      await new Promise(r => setTimeout(r, 150));
-      return probe.sample(0, 'no-preference').browserDelayMs.max;
-    } finally { stop(); }
-  });
-  assert.ok(heartbeat >= 80, 'passive heartbeat must expose local scheduling stalls');
-  console.log('PASS playback: real H.264 burst presents at spaced PTS; native offline WebAudio aligns to shared 120ms clock; passive heartbeat detects a controlled local stall.');
 
   const burst = await page.evaluate(async () => {
     const { runPresentationBurst } = await import('/tests/videoHarness.ts');
@@ -395,29 +344,18 @@ try {
   });
   assert.equal(await page.evaluate(() => window.__sessions.length), starts, 'healthy Auto with coalesced frames must not downgrade/restart');
   await page.evaluate(() => { Object.defineProperty(performance, 'now', { configurable: true, value: window.__realNow }); });
-  const beforePlayback = await page.evaluate(() => window.__shell.length);
-  await page.getByRole('button', { name: 'Playback diagnostics', exact: true }).click();
-  await page.getByText('Playback / network diagnostics (read-only)', { exact: false }).waitFor();
-  const playbackCommands = await page.evaluate((start) => window.__shell.slice(start), beforePlayback);
-  assert.ok(playbackCommands.some(command => command === 'dumpsys connectivity'));
-  assert.ok(playbackCommands.every(command => /^(date -u|settings get|dumpsys (connectivity|package)|pidof |logcat -d)/.test(command)), 'playback diagnostics must be read-only, with no motion test or external probe');
   assert.deepEqual(errors, []);
-  console.log('PASS real Chromium / actual React canvas handlers: small drag, release coordinates, 120-move backpressure, cancellation, lost capture, rapid taps; peak outstanding touch writes = 1. Android transport is mocked.');
-  console.log('PASS recovery: fresh retry canvases, decoder preferences, explicit failure UI, manual retry, real FHD panel commands, at most one React commit for 120 identical dimension updates.');
-  console.log('PASS actual software H.264 decoding/drawing: 54 frames, portrait, landscape and 1920x1080, across 3 decoder lifecycles.');
-  console.log('PASS read-only playback diagnostics entry: no motion probe, account changes or external requests.');
-  console.log('PASS display pacing: 120 native VideoFrames coalesce to one latest-frame paint; manual quality stays pinned under distress; healthy Auto coalescing causes no restart.');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  console.log('PASS touch, recovery, native Detail, low-latency presentation; diagnostic and experimental controls removed.');
   // Explicit Disconnect must restore while ADB is still connected, before
   // handing control back to the parent (which may immediately close ADB).
   const beforeDisconnect = await page.evaluate(() => ({...window.__display}));
-  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-native720');
-  await page.waitForFunction(() => window.__display.size === '720x1560');
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-detail');
+  await page.waitForFunction(() => window.__display.size === '536x1168');
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await page.waitForFunction(() => !!window.__disconnectedDisplay);
   assert.deepEqual(await page.evaluate(() => window.__disconnectedDisplay), beforeDisconnect);
-  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-native720');
-  await page.waitForFunction(() => window.__display.size === '720x1560');
+  await page.locator('select[aria-label="Stream quality"]').selectOption('scrcpy-detail');
+  await page.waitForFunction(() => window.__display.size === '536x1168');
   await page.evaluate(() => window.__root.unmount());
   await page.waitForFunction(expected => JSON.stringify(window.__display) === JSON.stringify(expected), beforeDisconnect);
   await page.evaluate(() => localStorage.setItem('droidpocket_stream_quality', 'scrcpy-detail'));
@@ -427,10 +365,6 @@ try {
   assert.ok(!(await page.locator('body').innerText()).includes('Live video unavailable'), 'pending emulator probe is not a startup failure');
   await page.evaluate(() => window.__probeWaiter());
   await page.waitForFunction(() => window.__liveSessions === 1 && window.__latest.preset === 'detail');
-  await page.getByRole('button', { name: 'Device diagnostics', exact: true }).click();
-  await page.getByText('wm density: Physical density: 160', { exact: false }).waitFor();
-  assert.equal(await page.getByText('last-video-error:', { exact: false }).count(), 0, 'successful startup clears stale errors');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Pause stream', exact: true }).click();
   await page.evaluate(() => localStorage.setItem('droidpocket_stream_quality', 'scrcpy-auto'));
   await page.goto(`${origin}/__touch-test?physical`);
@@ -439,7 +373,7 @@ try {
   assert.equal(await page.locator('option[value="scrcpy-detail"]').count(), 0);
   assert.ok(await page.evaluate(() => !window.__shell.some(c => /^wm (size|density) /.test(c))), 'physical phone must not receive panel mutations');
   assert.deepEqual(errors, []);
-  console.log('PASS native720 cleanup: restore before Disconnect callback and on React unmount; physical-device selector excluded and no panel mutation.');
+  console.log('PASS Detail cleanup: restore before Disconnect callback and on React unmount; physical-device selector excluded and no panel mutation.');
 
 } finally {
   await browser.close();

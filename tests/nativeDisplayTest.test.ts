@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DETAIL_PANEL, NativeDisplayTest, parseDisplaySnapshot } from '../src/utils/nativeDisplayTest';
 import { withDeadline } from '../src/utils/asyncDeadline';
-import { presetForMode, presetMaxSize, presetAllowsDownsize, presetSettings, targetFpsForMode } from '../src/utils/scrcpyStream';
+import { presetForMode, presetMaxSize, presetAllowsDownsize, targetFpsForMode } from '../src/utils/scrcpyStream';
 
 function device(initialSize: string | null = '432x960', initialDensity: string | null = '192') {
   let size = initialSize, density = initialDensity;
@@ -19,12 +19,12 @@ function device(initialSize: string | null = '432x960', initialDensity: string |
   return { commands, shell, state: () => ({ size, density }) };
 }
 
-test('native720 is uncapped at 25 fps, not a 720px longest-side stream', () => {
-  assert.equal(presetForMode('scrcpy-native720', 0), 'native720');
-  assert.equal(presetMaxSize('native720'), 0);
-  assert.equal(presetAllowsDownsize('native720'), false);
+test('Detail is native and uncapped at 20 fps, not a longest-side downscale', () => {
+  assert.equal(presetForMode('scrcpy-detail', 0), 'detail');
+  assert.equal(presetMaxSize('detail'), 0);
+  assert.equal(presetAllowsDownsize('detail'), false);
   assert.equal(presetAllowsDownsize('fhd'), true);
-  assert.equal(targetFpsForMode('scrcpy-native720'), 25);
+  assert.equal(targetFpsForMode('scrcpy-detail'), 20);
 });
 
 test('requires readable original overrides before making any mutation', async () => {
@@ -40,7 +40,7 @@ test('test retries retain the first snapshot, then restore exact previous overri
   const d = device();
   const test = new NativeDisplayTest(d.shell);
   await test.configure(true);
-  assert.deepEqual(d.state(), { size: '720x1560', density: '300' });
+  assert.deepEqual(d.state(), { size: '536x1168', density: '240' });
   await test.configure(true); // decoder recovery/audio change must not replace backup
   await test.release();
   assert.deepEqual(d.state(), { size: '432x960', density: '192' });
@@ -61,7 +61,7 @@ test('physical defaults are restored with reset, including independent density o
 test('a failed native density mutation rolls back both values and refuses the test', async () => {
   const d = device();
   const test = new NativeDisplayTest(async c => {
-    if (c === 'wm density 300') throw new Error('denied');
+    if (c === 'wm density 240') throw new Error('denied');
     return d.shell(c);
   });
   await assert.rejects(test.configure(true), /denied/);
@@ -70,7 +70,7 @@ test('a failed native density mutation rolls back both values and refuses the te
 
 test('ignored native changes fail readback and roll back instead of pretending native success', async () => {
   const d = device();
-  const test = new NativeDisplayTest(c => c === 'wm size 720x1560' ? Promise.resolve('Error') : d.shell(c));
+  const test = new NativeDisplayTest(c => c === 'wm size 536x1168' ? Promise.resolve('Error') : d.shell(c));
   await assert.rejects(test.configure(true), /did not apply/);
   assert.deepEqual(d.state(), { size: '432x960', density: '192' });
 });
@@ -80,7 +80,7 @@ test('timed-out late shell writes cannot overtake cleanup or the next quality', 
   let unblock!: () => void;
   const blocked = new Promise<void>(resolve => { unblock = resolve; });
   const test = new NativeDisplayTest(async c => {
-    if (c === 'wm size 720x1560') await blocked;
+    if (c === 'wm size 536x1168') await blocked;
     return d.shell(c);
   });
   const start = test.configure(true);
@@ -125,17 +125,6 @@ test('physical devices are refused independently of the UI probe', async () => {
   const test = new NativeDisplayTest(async c => { commands.push(c); return '0'; });
   await assert.rejects(test.configure(true), /emulator-only/);
   assert.deepEqual(commands, ['getprop ro.kernel.qemu']);
-});
-
-test('Detail requests substantially fewer native pixels per second without a stream downscale', () => {
-  const cfg = presetSettings('detail');
-  assert.equal(presetForMode('scrcpy-detail', 0), 'detail');
-  assert.deepEqual(DETAIL_PANEL, { size: '536x1168', density: '240' });
-  assert.equal(cfg.maxSize, 0);
-  assert.equal(cfg.maxFps, 20);
-  assert.equal(cfg.videoBitRate, 6_000_000);
-  assert.equal(cfg.downsizeOnError, false);
-  assert.ok(536 * 1168 * cfg.maxFps < 720 * 1560 * 25 * 0.46);
 });
 
 test('Detail panel uses strict readback and restores original independent overrides', async () => {

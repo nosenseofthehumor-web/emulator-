@@ -3,9 +3,6 @@ import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
 import { CanvasVideoRenderer } from './videoRenderer';
 import { LiveVideoDecoder } from './liveVideoDecoder';
-import { PlayoutClock, type PresentationMode } from './playoutClock';
-import { observeBrowserScheduling } from './browserScheduling';
-import { PipelineProbe, type PipelineSample } from './pipelineProbe';
 import { StreamClock } from './streamClock';
 import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
 import {
@@ -25,7 +22,7 @@ import {
   type MaybeConsumable,
 } from '@yume-chan/stream-extra';
 
-export const STREAM_ENGINE_VERSION = 'live-canvas-5.1';
+export const STREAM_ENGINE_VERSION = 'live-canvas-6';
 
 let cachedServerBinary: Uint8Array | null = null;
 
@@ -61,12 +58,10 @@ export interface ScrcpySession {
   controller: ScrcpyControlMessageWriter | undefined;
   /** Call from a click/touch so the browser allows sound to start. */
   resumeAudio: () => void;
-  setPresentationMode: (mode: PresentationMode) => void;
-  interact: (active: boolean) => void;
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'native720' | 'detail';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'detail';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
@@ -78,7 +73,6 @@ export interface StartScrcpyOptions {
   preset: ScrcpyPreset;
   /** Forward phone audio to the browser (uses 64 kbps Opus when supported). */
   audio?: boolean;
-  presentationMode?: PresentationMode;
   /** Optional low-latency MediaFormat codec options. */
   lowLatencyCodecOpts?: boolean;
   onResize: (width: number, height: number) => void;
@@ -102,7 +96,6 @@ export interface StartScrcpyOptions {
      * tunnel. Independent of how busy the screen is, unlike fps.
      */
     lagMs: number;
-    pipeline?: PipelineSample;
   }) => void;
 }
 
@@ -199,12 +192,6 @@ const PRESETS: Record<
     maxFps: 20,
     codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
   },
-  native720: {
-    maxSize: 0, // Native guest pixels, never a longest-side cap.
-    videoBitRate: 8_000_000,
-    maxFps: 25,
-    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
-  },
   safe: {
     maxSize: 960,
     videoBitRate: 2_000_000,
@@ -241,57 +228,6 @@ export function bridgeHost(): string {
   }
 }
 
-export interface HostStat {
-  cpus: number;
-  busyPct: number;
-  load: number[];
-  procs: Array<{ name: string; vcpu: number }>;
-}
-
-/**
- * Ask the bridge for the runner's own CPU usage.
- *
- * The guest cannot see this: with `-gpu swiftshader_indirect` every pixel is
- * rasterised in the emulator process on the host, so "the guest is 38% idle"
- * says nothing about whether the runner is saturated. Returns null when the
- * bridge is older than the endpoint, or is not reachable.
- */
-export async function fetchHostStat(timeoutMs = 5000): Promise<HostStat | null> {
-  if (typeof localStorage === 'undefined') return null;
-  let raw = '';
-  try {
-    raw = localStorage.getItem('droidpocket_ws_url') || '';
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  let url: URL;
-  try {
-    url = new URL(raw.replace(/^ws/, 'http'));
-  } catch {
-    return null;
-  }
-  const token = url.searchParams.get('token') || '';
-  url.pathname = '/hoststat';
-  url.search = '';
-  url.hash = '';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url.toString(), {
-      headers: token ? { 'X-Bridge-Token': token } : {},
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    return data && data.ok ? (data as HostStat) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export type StreamPresetMode =
   | 'scrcpy-auto'
   | 'scrcpy-turbo'
@@ -302,10 +238,8 @@ export type StreamPresetMode =
   | 'scrcpy-hd'
   | 'scrcpy-display'
   | 'scrcpy-1080p'
-  | 'scrcpy-native720'
   | 'scrcpy-detail';
 
-// Native720 is deliberately not persisted: this experiment needs explicit opt-in.
 const PRESET_MODES: StreamPresetMode[] = [
   'scrcpy-auto',
   'scrcpy-turbo',
@@ -348,13 +282,9 @@ export function isCrispMode(mode: string): mode is CrispMode {
  */
 export const SHARP_PANEL = { size: '720x1600', density: '320' };
 
-export function presetSettings(preset: ScrcpyPreset) {
-  return { ...PRESETS[preset], downsizeOnError: presetAllowsDownsize(preset) };
-}
-
 /** Native quality comparisons must fail visibly instead of silently resizing. */
 export function presetAllowsDownsize(preset: ScrcpyPreset): boolean {
-  return preset !== 'native720' && preset !== 'detail';
+  return preset !== 'detail';
 }
 
 /** Longest side requested; 0 means native. */
@@ -453,7 +383,6 @@ export function presetForMode(
     return ladder[rung].preset;
   }
   if (mode === 'scrcpy-detail') return 'detail';
-  if (mode === 'scrcpy-native720') return 'native720';
   if (isCrispMode(mode)) return 'crisp';
   if (mode === 'scrcpy-display' || mode === 'scrcpy-1080p') return 'fhd';
   if (mode === 'scrcpy-hd') return 'hd';
@@ -491,7 +420,6 @@ export async function startScrcpySession({
   canvas,
   preset,
   audio = false,
-  presentationMode = 'live',
   lowLatencyCodecOpts = true,
   onResize,
   onError,
@@ -545,15 +473,11 @@ export async function startScrcpySession({
   let decoder: LiveVideoDecoder | undefined;
   let renderer: CanvasVideoRenderer | undefined;
   let removeResizeListener: (() => void) | undefined;
-  let statsVersion = 0;
   let statsTimer: ReturnType<typeof setInterval> | undefined;
   let rxPackets = 0;
   let rxBytes = 0;
   let lagMs = 0;
   const clock = new StreamClock();
-  const probe = new PipelineProbe();
-  const playoutClock = new PlayoutClock(presentationMode);
-  const stopSchedulingProbe = observeBrowserScheduling(probe);
   let serverLog = '';
   let disposed = false;
   let audioPlayer: ScrcpyAudioPlayer | null = null;
@@ -597,20 +521,16 @@ export async function startScrcpySession({
       `${reason instanceof Error ? reason.message : String(reason)} ${serverLog}`.trim()
     ));
     renderer = new CanvasVideoRenderer(canvas, {
-      onPresented: ({ at, waitMs, drawMs }) => {
-        probe.present(at, waitMs, drawMs);
+      onPresented: () => {
         if (!disposed && !startup.signal.aborted) gate.drawn();
       },
       onError: failStream,
-      onCoalesced: () => probe.coalesce(),
-      clock: playoutClock,
     });
     const liveRenderer = renderer;
     decoder = new LiveVideoDecoder({
       codec: videoStream.metadata.codec,
       renderer: liveRenderer,
       hardwareAcceleration: decoderAcceleration,
-      probe,
       onError: failStream,
     });
 
@@ -620,12 +540,8 @@ export async function startScrcpySession({
       }
     });
 
-    // Count completed canvas presentations, not decoder callbacks. Stage
-    // telemetry reports decode output separately; packet counts alone cannot
-    // establish where a playback stall started.
+    // Count completed canvas presentations, not decoder callbacks.
     if (onStats) {
-      let sampleVersion = statsVersion;
-      let lastResyncs = playoutClock.resyncs;
       let lastFrames = liveRenderer.framesPresented;
       let lastCoalesced = liveRenderer.framesCoalesced;
       let suspended = document.hidden;
@@ -638,10 +554,7 @@ export async function startScrcpySession({
         const elapsed = (now - lastAt) / 1000;
         if (elapsed < 0.2) return;
         const visibilityReset = document.hidden || suspended;
-        if (visibilityReset || sampleVersion !== statsVersion) {
-          sampleVersion = statsVersion;
-          lastResyncs = playoutClock.resyncs;
-          probe.clearWindow();
+        if (visibilityReset) {
           suspended = document.hidden;
           lastFrames = liveRenderer.framesPresented;
           lastCoalesced = liveRenderer.framesCoalesced;
@@ -667,8 +580,6 @@ export async function startScrcpySession({
         lastRx = rxPackets;
         lastBytes = rxBytes;
         lastAt = now;
-        const resyncsInSample = playoutClock.resyncs - lastResyncs;
-        lastResyncs = playoutClock.resyncs;
         onStats({
           fps,
           rx: shots,
@@ -677,10 +588,7 @@ export async function startScrcpySession({
           height: decoder?.height ?? 0,
           kbps,
           lagMs,
-          pipeline: { ...probe.sample(decoder?.queueSize ?? 0, decoderAcceleration),
-            presentation: playoutClock.mode, bufferMs: playoutClock.isBuffered() ? playoutClock.bufferMs : 0,
-            bufferedFrames: liveRenderer.bufferedFrames, resyncs: playoutClock.resyncs,
-            resyncsInSample, playoutState: playoutClock.state() },
+
         });
       }, 1000);
     }
@@ -689,7 +597,7 @@ export async function startScrcpySession({
       void client.audioStream
         .then((meta) => {
           if (disposed) return;
-          audioPlayer = playScrcpyAudio(meta, playoutClock);
+          audioPlayer = playScrcpyAudio(meta);
         })
         .catch(() => {
           // Audio is optional; video keeps working without it
@@ -711,7 +619,6 @@ export async function startScrcpySession({
               clock.reset();
               lagMs = 0;
             } else if (chunk.type === 'data') {
-              probe.input(performance.now(), chunk.pts);
               rxPackets += 1;
               rxBytes += chunk.data.byteLength;
               if (chunk.pts !== undefined) lagMs = clock.observe(chunk.pts, performance.now());
@@ -743,13 +650,6 @@ export async function startScrcpySession({
       get framesPresented() { return liveRenderer.framesPresented; },
       controller: liveClient.controller,
       resumeAudio: () => audioPlayer?.resume(),
-      setPresentationMode: (mode) => {
-        if (playoutClock.mode === mode) return;
-        playoutClock.setMode(mode);
-        statsVersion++;
-        probe.clearWindow();
-      },
-      interact: (active) => playoutClock.interact(active),
       dispose: async () => {
         if (disposed) return;
         disposed = true;
@@ -758,8 +658,6 @@ export async function startScrcpySession({
         startup.abort();
         if (statsTimer) clearInterval(statsTimer);
         audioPlayer?.dispose();
-        stopSchedulingProbe();
-        playoutClock.dispose();
         liveRemoveResize();
         liveRenderer.dispose();
         try {
@@ -778,8 +676,6 @@ export async function startScrcpySession({
     disposed = true;
     frameGate?.dispose();
     disposeAudio();
-    stopSchedulingProbe();
-    playoutClock.dispose();
     clearTimeout(startupTimer);
     signal?.removeEventListener('abort', cancelStartup);
     startup.abort();

@@ -1,7 +1,6 @@
 import { h264ParseConfiguration, ScrcpyVideoCodecId, type ScrcpyMediaStreamPacket } from '@yume-chan/scrcpy';
 import { WritableStream } from '@yume-chan/stream-extra';
 import type { CanvasVideoRenderer } from './videoRenderer';
-import type { PipelineProbe } from './pipelineProbe';
 
 /**
  * H.264 live decoder with bounded submission, real timestamps, and no second
@@ -21,7 +20,6 @@ export class LiveVideoDecoder {
   private capture?: VideoFrame;
   private listeners = new Set<(size: { width: number; height: number }) => void>();
   private waiters = new Set<(error: Error) => void>();
-  private submitted = new Map<number, number>();
   private timestamp = -1;
   private ptsOrigin?: bigint;
   private streamController?: { error(reason: unknown): void };
@@ -35,7 +33,6 @@ export class LiveVideoDecoder {
     codec: ScrcpyVideoCodecId;
     renderer: CanvasVideoRenderer;
     hardwareAcceleration?: HardwareAcceleration;
-    probe?: PipelineProbe;
     onError?: (error: Error) => void;
   }) {
     if (options.codec !== ScrcpyVideoCodecId.H264) throw new Error('Live decoder requires H.264.');
@@ -43,17 +40,12 @@ export class LiveVideoDecoder {
       output: (frame) => {
         if (this.stopped || this.failure) { frame.close(); return; }
         try {
-          const now = performance.now();
-          const submitted = this.submitted.get(frame.timestamp);
-          this.submitted.delete(frame.timestamp);
-          options.probe?.output(now, submitted);
           this.framesRendered++;
           this.setSize(frame.displayWidth, frame.displayHeight);
           this.capture?.close();
           this.capture = frame.clone();
           // Renderer clones once and retains only the latest frame until RAF.
-          const sourcePts = this.ptsOrigin === undefined ? undefined : Number(this.ptsOrigin) + frame.timestamp;
-          options.renderer.draw(frame, sourcePts);
+          options.renderer.draw(frame);
         } catch (error) { this.fail(error); }
         finally { frame.close(); }
       },
@@ -131,20 +123,16 @@ export class LiveVideoDecoder {
       // must not discard already queued frames every keyframe interval.
       this.options.renderer.reset?.();
       this.native.reset();
-      this.submitted.clear();
       this.capture?.close(); this.capture = undefined;
       this.needsKey = true;
       this.ptsOrigin = undefined;
       this.timestamp = -1;
-      this.options.probe?.resetSource();
       this.setSize(parsed.croppedWidth, parsed.croppedHeight);
       return;
     }
     if (!this.config || !this.configuration) throw new Error('Missing H.264 configuration.');
     if (this.needsKey && packet.keyframe === false) throw new Error('Expected H.264 keyframe after configuration.');
-    const waitingAt = performance.now();
     await this.capacity();
-    this.options.probe?.add('decodeWaitMs', performance.now() - waitingAt);
     let data = packet.data;
     const key = packet.keyframe !== false;
     if (this.needsKey) {
@@ -160,11 +148,7 @@ export class LiveVideoDecoder {
       this.timestamp = Number(packet.pts - this.ptsOrigin);
     } else this.timestamp = this.timestamp < 0 ? 0 : this.timestamp + 33333;
     const timestamp = this.timestamp;
-    // Metadata stays bounded even if a codec drops output internally.
-    if (this.submitted.size >= 120) this.submitted.delete(this.submitted.keys().next().value!);
-    this.submitted.set(timestamp, performance.now());
     this.native.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp, data: data as Uint8Array<ArrayBuffer> }));
-    this.options.probe?.queue(this.native.decodeQueueSize);
   }
 
   async snapshot(): Promise<Blob | undefined> {
@@ -186,6 +170,5 @@ export class LiveVideoDecoder {
     for (const reject of [...this.waiters]) reject(new Error('Video decoder disposed.'));
     if (this.native.state !== 'closed') this.native.close();
     this.capture?.close(); this.capture = undefined;
-    this.submitted.clear(); this.listeners.clear();
   }
 }
