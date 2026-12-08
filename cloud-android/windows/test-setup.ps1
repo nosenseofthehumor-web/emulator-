@@ -1,5 +1,10 @@
 # Run with Windows PowerShell 5.1 or pwsh. No emulator, Java or Google download.
 $ErrorActionPreference = "Stop"
+trap {
+  $detail = (($_ | Out-String) + $_.ScriptStackTrace).Replace("`r", "").Replace("`n", "%0A")
+  Write-Host "::error title=Windows setup regression::$detail"
+  exit 1
+}
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here "setup.ps1"), [ref]$tokens, [ref]$errors)
