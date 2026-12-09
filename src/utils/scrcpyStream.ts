@@ -1,3 +1,4 @@
+import { getLocalBridgeUrl } from './localBridge';
 import { AdbNoneProtocolSpawner, type Adb } from '@yume-chan/adb';
 import { withDeadline } from './asyncDeadline';
 import { createFirstFrameGate } from './firstFrameGate';
@@ -61,7 +62,8 @@ export interface ScrcpySession {
   dispose: () => Promise<void>;
 }
 
-export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'detail';
+export type ScrcpyPreset = 'eco' | 'turbo' | 'balanced' | 'crisp' | 'fast' | 'hd' | 'fhd' | 'safe' | 'detail'
+  | 'localSmooth' | 'localSharp' | 'localMax';
 
 export interface StartScrcpyOptions {
   /** Abandon startup when the owning screen switches modes or disconnects. */
@@ -197,6 +199,35 @@ const PRESETS: Record<
     videoBitRate: 2_000_000,
     maxFps: 30,
   },
+  // ---- Local PC presets (Windows installer / run-local.sh) -------------------
+  // The cloud presets above are tuned for a CPU-only runner behind a tunnel:
+  // 4.5-9 Mbps and a 25 fps cap. None of that applies to a local emulator. The
+  // video never leaves the machine (loopback ADB), so bitrate is free, and a
+  // software H.264 encoder is much less efficient than x264, so it needs MORE
+  // bits for the same picture, not fewer. Starving it at 4.5 Mbps is what makes
+  // detailed or moving content (video, scrolling text) look blocky and smeared.
+  // Frame rate is 30, not 25: 30 fps maps evenly onto a 60 Hz display (every
+  // frame shown for exactly two refreshes). 25 fps cannot, so frames alternate
+  // between two and three refreshes and motion judders even when no frame is
+  // ever dropped. 30 and 60 fps source video also decimates evenly to 30.
+  localSmooth: {
+    maxSize: 1280,
+    videoBitRate: 12_000_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
+  localSharp: {
+    maxSize: 0,
+    videoBitRate: 20_000_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
+  localMax: {
+    maxSize: 0,
+    videoBitRate: 30_000_000,
+    maxFps: 30,
+    codecOpts: 'i-frame-interval=2,max-bframes=0,priority=0',
+  },
 };
 
 /**
@@ -205,6 +236,10 @@ const PRESETS: Record<
  * vCPU and stay on the turbo preset unless the user asks for more.
  */
 export function isLocalBridge(): boolean {
+  // Local launcher sessions live in localBridge.ts (per tab), not in
+  // localStorage, so check that first; the localStorage check below only covers
+  // an older saved 127.0.0.1 address.
+  if (getLocalBridgeUrl()) return true;
   if (typeof localStorage === 'undefined') return false;
   try {
     const raw = localStorage.getItem('droidpocket_ws_url') || '';
@@ -218,6 +253,16 @@ export const STREAM_QUALITY_KEY = 'droidpocket_stream_quality';
 
 /** Host of the bridge this tab is connected to, for the UI to display. */
 export function bridgeHost(): string {
+  // A local launcher session must not share learned quality with whatever cloud
+  // bridge this browser used last.
+  const local = getLocalBridgeUrl();
+  if (local) {
+    try {
+      return new URL(local.replace(/^ws/, 'http')).host;
+    } catch {
+      return '';
+    }
+  }
   if (typeof localStorage === 'undefined') return '';
   try {
     const raw = localStorage.getItem('droidpocket_ws_url') || '';
@@ -354,8 +399,29 @@ export const AUTO_LADDER_CAPPED: AutoRung[] = [
   { preset: 'balanced', label: 'Balanced · 960' },
 ];
 
-/** Pick the ladder once per session: 1:1 rungs only where resizing is safe. */
-export function autoLadder(emulator: boolean): AutoRung[] {
+/** The emulator's own physical panel (1080x2400 on the Windows installer's AVD). */
+export const NATIVE_PANEL = { size: 'reset', density: 'reset' };
+
+/**
+ * Auto ladder for an emulator on this PC. Same three-rung shape as the cloud
+ * ladder so saved quality and the governor work unchanged, but every rung
+ * streams at 30 fps with a bitrate sized for loopback, and the top rung renders
+ * the emulator's real 1080x2400 panel instead of the 720x1600 cloud panel.
+ */
+export const LOCAL_LADDER: AutoRung[] = [
+  { preset: 'localSmooth', label: 'Local · Smooth · 576x1280 · 12 Mbps', panel: SHARP_PANEL },
+  { preset: 'localSharp', label: 'Local · Sharp · 720x1600 · 20 Mbps', panel: SHARP_PANEL },
+  { preset: 'localMax', label: 'Local · Max · 1080x2400 · 30 Mbps', panel: NATIVE_PANEL },
+];
+/** Start on Sharp: the governor steps down if dragging cannot hold 30 fps. */
+export const LOCAL_START_RUNG = 1;
+
+/**
+ * Pick the ladder once per session: 1:1 rungs only where resizing is safe, and
+ * the local ladder only for an emulator running on this machine.
+ */
+export function autoLadder(emulator: boolean, local = false): AutoRung[] {
+  if (emulator && local) return LOCAL_LADDER;
   return emulator ? AUTO_LADDER : AUTO_LADDER_CAPPED;
 }
 
@@ -368,8 +434,12 @@ export const AUTO_START_RUNG = 1;
 export const MIN_SMOOTH_FPS = 25;
 
 /** Frames per second a mode asks for; the UI judges fps against this. */
-export function targetFpsForMode(mode: string): number {
-  return PRESETS[presetForMode(mode, AUTO_START_RUNG)].maxFps;
+export function targetFpsForMode(
+  mode: string,
+  ladder: AutoRung[] = AUTO_LADDER,
+  autoRung: number = AUTO_START_RUNG
+): number {
+  return PRESETS[presetForMode(mode, autoRung, ladder)].maxFps;
 }
 
 /** Saved user choice, else the proven-smooth preset. */
