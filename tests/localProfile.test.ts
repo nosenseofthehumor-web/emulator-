@@ -30,7 +30,9 @@ test('local rungs stream 30 fps (even cadence on a 60 Hz display) with loopback-
 });
 
 test('local rungs climb in pixels and the top rung uses the physical panel', () => {
-  assert.equal(presetForMode('scrcpy-auto', LOCAL_START_RUNG, LOCAL_LADDER), 'localSharp');
+  assert.equal(LOCAL_START_RUNG, 0);
+  assert.equal(presetForMode('scrcpy-auto', LOCAL_START_RUNG, LOCAL_LADDER), 'localSmooth');
+  assert.equal(presetForMode('scrcpy-auto', 1, LOCAL_LADDER), 'localSharp');
   assert.equal(presetMaxSize('localSmooth'), 1280);
   assert.equal(presetMaxSize('localSharp'), 0);
   assert.equal(presetMaxSize('localMax'), 0);

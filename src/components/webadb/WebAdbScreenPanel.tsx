@@ -43,6 +43,8 @@ import {
   AUTO_LADDER_CAPPED,
   AUTO_START_RUNG,
   autoLadder,
+  LOCAL_LADDER,
+  LOCAL_START_RUNG,
   type AutoRung,
   CRISP_PANELS,
   MIN_SMOOTH_FPS,
@@ -351,8 +353,14 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     void withDeadline(runAdbShell(adb, 'getprop ro.kernel.qemu'), 5000, 'Device type probe timed out.')
       .then((value) => {
         if (!cancelled) {
-          setEmulatorProbe({ device: adb, known: true, emulator: value.trim() === '1' });
-          setLadder(autoLadder(value.trim() === '1', isLocalSession));
+          const emulator = value.trim() === '1';
+          setEmulatorProbe({ device: adb, known: true, emulator });
+          setLadder(autoLadder(emulator, isLocalSession));
+          // The initial rung was picked before the ladder was known. A local
+          // emulator with no saved result starts on the cautious local rung.
+          if (emulator && isLocalSession && !loadAutoQuality(bridgeHost(), LOCAL_LADDER.length)) {
+            setAutoRung(LOCAL_START_RUNG);
+          }
         }
       })
       .catch(() => {
