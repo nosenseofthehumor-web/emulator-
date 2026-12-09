@@ -352,7 +352,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
       .then((value) => {
         if (!cancelled) {
           setEmulatorProbe({ device: adb, known: true, emulator: value.trim() === '1' });
-          setLadder(autoLadder(value.trim() === '1'));
+          setLadder(autoLadder(value.trim() === '1', isLocalSession));
         }
       })
       .catch(() => {
@@ -364,7 +364,7 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [adb]);
+  }, [adb, isLocalSession]);
 
   // This lease spans decoder retries/audio changes, but ends on leaving Detail mode, pausing, changing device or unmounting. All display mutations
   // share its queue so a late startup command cannot overwrite restoration.
@@ -1103,9 +1103,9 @@ export const WebAdbScreenPanel: React.FC<WebAdbScreenPanelProps> = ({
               <span
                 title={`Presented ${streamStats.fps} fps${streamStats.w ? ` at ${streamStats.w}x${streamStats.h}` : ''} · ${streamStats.rx} packets/s received · ${streamStats.skipped} frames not presented (includes intentional coalescing) · ${streamStats.kbps} kbit/s · ${streamStats.rx > 0 ? `${Math.round(streamStats.lagMs)} ms arrival drift` : 'no new packets · drift may be stale'}${streamMode === 'scrcpy-auto' ? ` · Auto rung: ${ladder[autoRung].label}` : ''}`}
                 className={`px-1.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border ${
-                  streamStats.fps >= targetFpsForMode(streamMode) * 0.85
+                  streamStats.fps >= targetFpsForMode(streamMode, ladder, autoRung) * 0.85
                     ? 'border-emerald-600/60 text-emerald-500'
-                    : streamStats.fps >= targetFpsForMode(streamMode) * 0.6
+                    : streamStats.fps >= targetFpsForMode(streamMode, ladder, autoRung) * 0.6
                       ? 'border-amber-600/60 text-amber-500'
                       : 'border-red-600/60 text-red-500'
                 }`}
