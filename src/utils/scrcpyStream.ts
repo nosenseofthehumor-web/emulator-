@@ -413,8 +413,14 @@ export const LOCAL_LADDER: AutoRung[] = [
   { preset: 'localSharp', label: 'Local · Sharp · 720x1600 · 20 Mbps', panel: SHARP_PANEL },
   { preset: 'localMax', label: 'Local · Max · 1080x2400 · 30 Mbps', panel: NATIVE_PANEL },
 ];
-/** Start on Sharp: the governor steps down if dragging cannot hold 30 fps. */
-export const LOCAL_START_RUNG = 1;
+/**
+ * Start on Smooth (576x1280, about the same encode cost as the old cloud Sharp
+ * rung, with a loopback-sized bitrate). We cannot know the PC's CPU, and an
+ * overloaded guest is worse than a soft picture: Android's System UI stops
+ * responding and the stream freezes. The governor climbs to Sharp and Max only
+ * after dragging proves the machine holds 30 fps.
+ */
+export const LOCAL_START_RUNG = 0;
 
 /**
  * Pick the ladder once per session: 1:1 rungs only where resizing is safe, and

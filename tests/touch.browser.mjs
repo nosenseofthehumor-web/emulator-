@@ -380,6 +380,7 @@ try {
   await page.goto(`${origin}/__touch-test?local`);
   // Even a local viewer initially hidden must start and keep one session alive.
   await page.waitForFunction(() => window.__liveSessions === 1 && !document.body.innerText.includes('Starting stream'));
+  assert.equal(await page.evaluate(() => window.__latest.preset), 'localSmooth', 'a local emulator without saved quality starts on Smooth');
   assert.equal(await page.getByRole('button', { name: 'Stop Cloud', exact: true }).count(), 0);
   const localStarts = await page.evaluate(() => window.__sessions.length);
   for (const hidden of [false, true, false]) {
