@@ -2,6 +2,13 @@ name: Brave Desktop (Windows EXE)
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/**'
+      - 'src/desktop/**'
+      - 'desktop.html'
+      - 'vite.desktop.config.ts'
+      - '.github/workflows/brave-desktop.yml'
 
 permissions:
   contents: write
