@@ -703,14 +703,14 @@ function createWindow() {
             })()`
           );
           const expectGuest = Boolean(smokeUrl);
-          const guestOk = !expectGuest || Boolean(result && result.webview && result.guestUrl);
+          const guestOk =
+            !expectGuest ||
+            Boolean(result && result.webview && result.guestUrl && result.guestTitle);
+          const brandOk = Boolean(
+            result && (/Brave Desktop/.test(result.text) || /Brave Desktop/.test(result.title))
+          );
           const ok = Boolean(
-            result &&
-              result.mounted &&
-              result.bridge &&
-              result.infoVersion &&
-              guestOk &&
-              /Brave Desktop/.test(result.text)
+            result && result.mounted && result.bridge && result.infoVersion && brandOk && guestOk
           );
           const payload = {
             ok,
