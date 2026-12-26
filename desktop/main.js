@@ -39,7 +39,12 @@ const PRIVATE_PARTITION = 'brave-private';
 const SMOKE_TEST = process.argv.includes('--smoke');
 const isDev = !app.isPackaged;
 
-if (SMOKE_TEST) app.disableHardwareAcceleration();
+if (SMOKE_TEST) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+}
 
 let mainWindow = null;
 
@@ -647,23 +652,56 @@ function createWindow() {
 
   if (SMOKE_TEST) {
     mainWindow.webContents.once('did-finish-load', () => {
+      const smokeUrl = process.env.BRAVE_SMOKE_URL || '';
+      if (smokeUrl) {
+        setTimeout(() => broadcast('open-url', smokeUrl), 700);
+      }
       setTimeout(async () => {
         try {
           const result = await mainWindow.webContents.executeJavaScript(
-            `(() => ({
-              mounted: (document.getElementById('root')?.children.length || 0) > 0,
-              bridge: typeof window.braveDesktop === 'object' && typeof window.braveDesktop.media?.probe === 'function',
-              text: (document.body.innerText || '').slice(0, 200),
-              title: document.title
-            }))()`
+            `(async () => {
+              const view = document.querySelector('webview');
+              let guestUrl = '';
+              let guestTitle = '';
+              if (view && typeof view.getURL === 'function') {
+                try {
+                  guestUrl = view.getURL() || '';
+                  guestTitle = view.getTitle() || '';
+                } catch (error) {
+                  guestUrl = '';
+                }
+              }
+              const info = await window.braveDesktop.info().catch(() => null);
+              return {
+                mounted: (document.getElementById('root')?.children.length || 0) > 0,
+                bridge: typeof window.braveDesktop === 'object' && typeof window.braveDesktop.media?.probe === 'function',
+                webview: Boolean(view),
+                guestUrl,
+                guestTitle,
+                infoVersion: info?.version || '',
+                text: (document.body.innerText || '').slice(0, 200),
+                title: document.title
+              };
+            })()`
           );
+          const expectGuest = Boolean(smokeUrl);
+          const guestOk = !expectGuest || Boolean(result && result.webview && result.guestUrl);
           const ok = Boolean(
-            result && result.mounted && result.bridge && /Brave Desktop/.test(result.text)
+            result &&
+              result.mounted &&
+              result.bridge &&
+              result.infoVersion &&
+              guestOk &&
+              /Brave Desktop/.test(result.text)
           );
           const payload = {
             ok,
             mounted: Boolean(result?.mounted),
             bridge: Boolean(result?.bridge),
+            webview: Boolean(result?.webview),
+            guestUrl: result?.guestUrl || '',
+            guestTitle: result?.guestTitle || '',
+            infoVersion: result?.infoVersion || '',
             ytDlp: Boolean(ytDlpPath()),
             packaged: app.isPackaged,
             title: result?.title || '',
@@ -687,7 +725,7 @@ function createWindow() {
           console.error('[smoke] renderer evaluation failed', error);
           app.exit(1);
         }
-      }, 1500);
+      }, smokeUrl ? 9000 : 1500);
     });
     setTimeout(() => {
       // eslint-disable-next-line no-console

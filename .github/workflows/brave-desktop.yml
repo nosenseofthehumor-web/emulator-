@@ -59,6 +59,7 @@ jobs:
         working-directory: desktop
         env:
           ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+          BRAVE_SMOKE_URL: 'https://example.com/'
         run: npx --no-install electron . --smoke
 
       - name: Package portable Windows EXE
@@ -77,6 +78,8 @@ jobs:
 
       - name: Smoke-test the packaged EXE
         shell: pwsh
+        env:
+          BRAVE_SMOKE_URL: 'https://example.com/'
         run: |
           $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
           $smokeFile = Join-Path $env:RUNNER_TEMP 'brave-desktop-smoke.json'
@@ -95,6 +98,9 @@ jobs:
           $result | Format-List
           if (-not $result.ok) { throw "Packaged EXE renderer did not mount" }
           if (-not $result.bridge) { throw "Preload bridge missing in packaged EXE" }
+          if (-not $result.webview) { throw "Tab webview did not mount in packaged EXE" }
+          if (-not $result.guestUrl.StartsWith('https://example.com')) { throw "Guest tab did not load example.com (got '$($result.guestUrl)')" }
+          if (-not $result.infoVersion) { throw "IPC info() failed in packaged EXE" }
           if (-not $result.ytDlp) { throw "yt-dlp.exe missing from packaged resources" }
           if (-not $result.packaged) { throw "Smoke run was not the packaged app" }
           Write-Host "Packaged EXE smoke test passed."
