@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download Vela Browser {{VERSION}} for Windows</title>
+    <meta
+      name="description"
+      content="Download Vela Browser {{VERSION}}, a portable Chromium-based browser for Windows with tabs, tracker and YouTube-ad blocking, media downloads and its own private start page."
+    />
+    <meta name="theme-color" content="#0b1220" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #e6f1f5;
+        --muted: #93a7b4;
+        --navy: #0b1220;
+        --panel: rgba(18, 31, 46, 0.86);
+        --line: rgba(94, 234, 212, 0.16);
+        --teal: #2dd4bf;
+        --teal-soft: #5eead4;
+        --on-teal: #04211f;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        min-height: 100%;
+        margin: 0;
+      }
+
+      body {
+        font-family:
+          ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
+          sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(1100px 600px at 15% -10%, rgba(45, 212, 191, 0.16), transparent 60%),
+          radial-gradient(900px 500px at 100% 0%, rgba(37, 99, 235, 0.14), transparent 55%),
+          linear-gradient(160deg, #08101b 0%, #0b1220 48%, #071019 100%);
+        -webkit-font-smoothing: antialiased;
+        line-height: 1.55;
+      }
+
+      .page {
+        width: min(1060px, calc(100% - 40px));
+        margin: 0 auto;
+        padding: 28px 0 64px;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: linear-gradient(145deg, #123049, #0a1a27);
+        border: 1px solid rgba(94, 234, 212, 0.35);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+        color: var(--teal-soft);
+        font-weight: 800;
+        font-size: 22px;
+        letter-spacing: -0.04em;
+      }
+
+      .brand-name {
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        font-size: 18px;
+      }
+
+      .brand-note {
+        display: block;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted);
+        letter-spacing: 0.01em;
+      }
+
+      .version-pill {
+        border: 1px solid var(--line);
+        background: rgba(18, 31, 46, 0.7);
+        color: var(--teal-soft);
+        padding: 7px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+        gap: 40px;
+        align-items: center;
+        padding: 66px 0 46px;
+      }
+
+      h1 {
+        margin: 0 0 16px;
+        font-size: clamp(38px, 6vw, 60px);
+        line-height: 1.03;
+        letter-spacing: -0.045em;
+        font-weight: 800;
+      }
+
+      h1 .thin {
+        display: block;
+        color: var(--teal-soft);
+        font-weight: 600;
+      }
+
+      .lede {
+        margin: 0;
+        max-width: 56ch;
+        font-size: 17px;
+        color: var(--muted);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+        margin-top: 30px;
+      }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 15px 24px;
+        border-radius: 12px;
+        background: var(--teal);
+        color: var(--on-teal);
+        font-weight: 750;
+        font-size: 16px;
+        text-decoration: none;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        box-shadow:
+          0 18px 40px rgba(45, 212, 191, 0.22),
+          inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        transition: transform 140ms ease, background 140ms ease;
+      }
+
+      .button:hover {
+        background: var(--teal-soft);
+        transform: translateY(-1px);
+      }
+
+      .button svg {
+        flex: none;
+      }
+
+      .meta {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .meta strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .visual {
+        position: relative;
+        min-height: 270px;
+        border-radius: 20px;
+        border: 1px solid var(--line);
+        background:
+          linear-gradient(180deg, rgba(20, 38, 56, 0.92), rgba(9, 20, 31, 0.94));
+        box-shadow:
+          0 30px 80px rgba(0, 0, 0, 0.45),
+          inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        overflow: hidden;
+      }
+
+      .window-bar {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 13px 16px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(8, 18, 28, 0.7);
+      }
+
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: rgba(147, 167, 180, 0.35);
+      }
+
+      .dot:first-child {
+        background: var(--teal);
+      }
+
+      .address {
+        flex: 1;
+        margin-left: 8px;
+        padding: 7px 12px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.045);
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .window-body {
+        padding: 26px 24px 28px;
+      }
+
+      .window-kicker {
+        color: var(--teal-soft);
+        font-size: 12px;
+        font-weight: 650;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .window-title {
+        margin: 10px 0 6px;
+        font-size: 26px;
+        line-height: 1.15;
+        letter-spacing: -0.03em;
+        font-weight: 750;
+      }
+
+      .window-copy {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+        max-width: 34ch;
+      }
+
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 22px;
+      }
+
+      .tile {
+        height: 54px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: linear-gradient(150deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015));
+      }
+
+      .tile.teal {
+        background: linear-gradient(150deg, rgba(45, 212, 191, 0.22), rgba(45, 212, 191, 0.05));
+        border-color: rgba(94, 234, 212, 0.22);
+      }
+
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 10px;
+      }
+
+      .card {
+        padding: 20px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--panel);
+      }
+
+      .card h2 {
+        margin: 0 0 6px;
+        font-size: 15px;
+        letter-spacing: -0.01em;
+      }
+
+      .card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .details {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 28px;
+      }
+
+      .panel {
+        padding: 20px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(12, 24, 36, 0.72);
+      }
+
+      .panel h2 {
+        margin: 0 0 10px;
+        font-size: 14px;
+        letter-spacing: 0.01em;
+      }
+
+      .panel p,
+      .panel li {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .panel p {
+        margin: 0 0 10px;
+      }
+
+      .panel ol {
+        margin: 0;
+        padding-left: 20px;
+      }
+
+      .panel li + li {
+        margin-top: 5px;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        color: var(--teal-soft);
+        word-break: break-all;
+      }
+
+      .hash {
+        display: block;
+        margin-top: 8px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(94, 234, 212, 0.14);
+        background: rgba(4, 33, 31, 0.35);
+      }
+
+      .footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 34px;
+        padding-top: 18px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .footer a {
+        color: var(--teal-soft);
+        text-decoration: none;
+      }
+
+      .footer a:hover {
+        text-decoration: underline;
+      }
+
+      @media (max-width: 820px) {
+        .hero {
+          grid-template-columns: 1fr;
+          gap: 28px;
+          padding-top: 46px;
+        }
+
+        .feature-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+
+        .details {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 540px) {
+        .page {
+          width: min(100% - 28px, 1060px);
+        }
+
+        .feature-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .version-pill {
+          display: none;
+        }
+
+        .button {
+          width: 100%;
+          justify-content: center;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Vela Browser download home">
+          <span class="mark" aria-hidden="true">V</span>
+          <span>
+            <span class="brand-name">Vela Browser</span>
+            <span class="brand-note">Windows desktop · portable</span>
+          </span>
+        </a>
+        <span class="version-pill">Version {{VERSION}}</span>
+      </header>
+
+      <section class="hero">
+        <div>
+          <h1>Vela Browser <span class="thin">for Windows</span></h1>
+          <p class="lede">
+            A Chromium-based desktop browser with its own identity: live tabs, shields that
+            block trackers and YouTube video ads, a media download panel that can use Vela’s own
+            signed-in session, bookmarks, history, downloads and a private start page. No
+            installation required — just run the portable executable.
+          </p>
+          <div class="actions">
+            <a class="button" href="{{FILE_NAME}}" download>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M12 3v11m0 0 4.2-4.2M12 14l-4.2-4.2M4.5 17.5v1.8A1.7 1.7 0 0 0 6.2 21h11.6a1.7 1.7 0 0 0 1.7-1.7v-1.8"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              Download for Windows
+            </a>
+            <span class="meta"><strong>{{SIZE_LABEL}}</strong> · Windows 10/11 x64 · portable EXE</span>
+          </div>
+        </div>
+
+        <div class="visual" aria-hidden="true">
+          <div class="window-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="address">vela://newtab</span>
+          </div>
+          <div class="window-body">
+            <div class="window-kicker">Vela start page</div>
+            <div class="window-title">Your web, with fewer strings attached.</div>
+            <p class="window-copy">Tabs, shields and downloads in one window, running on Chromium.</p>
+            <div class="tiles">
+              <span class="tile teal"></span>
+              <span class="tile"></span>
+              <span class="tile"></span>
+              <span class="tile"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="feature-grid" aria-label="Features">
+        <article class="card">
+          <h2>Real Chromium tabs</h2>
+          <p>Each tab is a live Chromium guest with its own history, navigation and session state.</p>
+        </article>
+        <article class="card">
+          <h2>Vela Shields</h2>
+          <p>A curated tracker list blocks known ad and analytics hosts, and a YouTube layer hides ad slots and skips in-player ads. Per-site count and off switch included.</p>
+        </article>
+        <article class="card">
+          <h2>Media download panel</h2>
+          <p>Paste a media link and let the bundled media engine handle the download. If a site asks for a sign-in, Vela can use its own logged-in cookies — no second browser needed.</p>
+        </article>
+        <article class="card">
+          <h2>Private start page</h2>
+          <p>Fast links, local news samples and a private-search entry point on every new tab.</p>
+        </article>
+        <article class="card">
+          <h2>VPN &amp; proxy panel</h2>
+          <p>Pick a region profile or point Vela at your own HTTP proxy for the session.</p>
+        </article>
+        <article class="card">
+          <h2>History, bookmarks, downloads</h2>
+          <p>Everything is stored locally in Vela's own profile and stays on your PC.</p>
+        </article>
+      </section>
+
+      <section class="details">
+        <div class="panel">
+          <h2>Running the portable EXE</h2>
+          <p>No installer. Put the EXE in any folder (for example <code>Desktop\Vela</code>) and double-click it.</p>
+          <ol>
+            <li>The build is not code-signed, so Windows SmartScreen may show a warning.</li>
+            <li>Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+            <li>Your profile, bookmarks and downloads are created on first launch.</li>
+          </ol>
+        </div>
+        <div class="panel">
+          <h2>File details</h2>
+          <p><strong>{{FILE_NAME}}</strong> · {{SIZE_BYTES}} bytes</p>
+          <p>Verify the download with the SHA-256 below (Windows: <code>certutil -hashfile &lt;file&gt; SHA256</code>).</p>
+          <code class="hash">{{SHA256}}</code>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Vela Browser is its own project and is not affiliated with any other browser vendor.</span>
+        <a href="{{FILE_NAME}}.sha256" download>Checksum file</a>
+      </footer>
+    </main>
+  </body>
+</html>

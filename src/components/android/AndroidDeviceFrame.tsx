@@ -7,15 +7,16 @@ import {
   Circle,
   FileText,
   FolderOpen,
-  Globe,
   HardDriveUpload,
   Image as ImageIcon,
+  Lock,
   Moon,
   Music,
   Play,
   Power,
   RotateCw,
   Settings,
+  Shield,
   Square,
   Sun,
   Terminal,
@@ -32,7 +33,7 @@ import type {
   VirtualFileMeta,
 } from '../../types/emulator';
 import { ApkRuntimeView } from './apps/ApkRuntimeView';
-import { BrowserApp } from './apps/BrowserApp';
+import { BraveApp } from './apps/brave/BraveApp';
 import { CalculatorApp } from './apps/CalculatorApp';
 import { FilesApp } from './apps/FilesApp';
 import { GalleryApp } from './apps/GalleryApp';
@@ -71,6 +72,7 @@ interface AndroidDeviceFrameProps {
   onClearStorage: () => void;
   onRequestUpload: () => void;
   onInstallSandboxApp?: (app: InstalledApp) => void;
+  onVirtualFileSaved?: () => void;
   storageBytes: number;
 }
 
@@ -101,6 +103,7 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
   onClearStorage,
   onRequestUpload,
   onInstallSandboxApp,
+  onVirtualFileSaved,
   storageBytes,
 }) => {
   const [screenAsleep, setScreenAsleep] = useState(false);
@@ -114,6 +117,7 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
   );
   const [wallpaperFailed, setWallpaperFailed] = useState(false);
   const [homeQuery, setHomeQuery] = useState('');
+  const [braveVpnActive, setBraveVpnActive] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -182,7 +186,7 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
       case 'notes':
         return <FileText className={cls} />;
       case 'browser':
-        return <Globe className={cls} />;
+        return <Shield className={cls} />;
       case 'calculator':
         return <Calculator className={cls} />;
       case 'terminal':
@@ -270,7 +274,12 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
           />
         );
       case 'browser':
-        return <BrowserApp dark={memorySettings.androidDarkMode} />;
+        return (
+          <BraveApp
+            dark={memorySettings.androidDarkMode}
+            onVirtualFileSaved={onVirtualFileSaved}
+          />
+        );
       case 'settings':
         return (
           <SettingsApp
@@ -422,6 +431,12 @@ export const AndroidDeviceFrame: React.FC<AndroidDeviceFrameProps> = ({
                   <span className="text-[10px] font-mono opacity-80">
                     {memorySettings.ecoRenderMode ? 'ECO' : 'STD'}
                   </span>
+                  {braveVpnActive && (
+                    <span className="flex items-center gap-0.5 text-[9px] font-semibold" title="Brave VPN connected">
+                      <Lock className="w-2.5 h-2.5" />
+                      VPN
+                    </span>
+                  )}
                   <Wifi className="w-3 h-3" />
                   <div className="flex items-center gap-0.5 tabular-nums">
                     <Battery className="w-3.5 h-3.5" />

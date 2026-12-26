@@ -1,6 +1,6 @@
 {
   "name": "DroidPocket",
-  "description": "Lightweight browser-based Android emulator and APK sandbox built for Vercel hosting with low-memory process hibernation and drag-and-drop file transfers.",
+  "description": "Browser-based Android emulator with a built-in Brave-style browser: Shields, private tabs, Brave Rewards, built-in VPN, Playlist and a YouTube/media downloader that writes real files to the virtual SD card.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

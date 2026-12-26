@@ -1,0 +1,159 @@
+name: Vela Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/main.js'
+      - 'desktop/preload.js'
+      - 'desktop/package.json'
+      - 'desktop/assets/**'
+      - 'desktop/bin/**'
+      - 'src/desktop/**'
+      - 'desktop.html'
+      - 'vite.desktop.config.ts'
+      - '.github/workflows/vela-windows.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vela-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-exe:
+    name: Build Vela for Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build desktop renderer
+        run: npm run build:desktop
+
+      - name: Install Electron toolchain
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Download media engine
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/bin | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "desktop/bin/yt-dlp.exe"
+          $size = (Get-Item desktop/bin/yt-dlp.exe).Length
+          Write-Host "media engine: $size bytes"
+          if ($size -lt 1000000) { throw "media engine download looks wrong ($size bytes)" }
+          Copy-Item desktop/bin/yt-dlp.exe desktop/bin/media-engine.bin -Force
+
+      - name: Smoke-test the source app
+        working-directory: desktop
+        shell: pwsh
+        env:
+          ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+          VELA_SMOKE_URL: 'https://example.com/'
+          VELA_SMOKE_FILE: '${{ runner.temp }}\vela-source-smoke.json'
+          VELA_FORCE_MEDIA_FALLBACK: '1'
+          VELA_REQUIRE_MEDIA: '1'
+        run: |
+          npx --no-install electron . --smoke
+          $code = $LASTEXITCODE
+          if (Test-Path $env:VELA_SMOKE_FILE) {
+            $payload = Get-Content $env:VELA_SMOKE_FILE -Raw
+            Write-Host $payload
+            $flat = ($payload -replace "\r", " " -replace "\n", " ")
+            if ($code -ne 0) { Write-Host "::error title=Source smoke failed::$flat" }
+          } else {
+            Write-Host "::error title=Source smoke failed::no result file (exit $code)"
+          }
+          exit $code
+
+      - name: Package portable Windows EXE
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx --no-install electron-builder --win portable --publish never
+
+      - name: Verify artifact
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/dist/*.exe | Select-Object -First 1
+          if (-not $exe) { throw "No EXE was produced" }
+          if ($exe.Length -lt 30MB) { throw "EXE looks too small: $($exe.Length) bytes" }
+          $exe | Format-List FullName, Length
+
+      - name: Smoke-test the packaged EXE
+        shell: pwsh
+        env:
+          VELA_SMOKE_URL: 'https://example.com/'
+          VELA_FORCE_MEDIA_FALLBACK: '1'
+          VELA_REQUIRE_MEDIA: '1'
+        run: |
+          $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
+          $smokeFile = Join-Path $env:RUNNER_TEMP 'vela-packaged-smoke.json'
+          Remove-Item $smokeFile -ErrorAction SilentlyContinue
+          $env:VELA_SMOKE_FILE = $smokeFile
+          Write-Host "Launching $exe --smoke"
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -PassThru
+          $deadline = (Get-Date).AddSeconds(120)
+          while (-not (Test-Path $smokeFile) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not (Test-Path $smokeFile)) {
+            throw "Packaged EXE did not report a smoke result. PID=$($process.Id)"
+          }
+          $result = Get-Content $smokeFile -Raw | ConvertFrom-Json
+          $result | Format-List
+          if (-not $result.ok) { throw "Packaged EXE renderer did not mount" }
+          if (-not $result.bridge) { throw "Preload bridge missing in packaged EXE" }
+          if (-not $result.webview) { throw "Tab webview did not mount in packaged EXE" }
+          if (-not $result.guestUrl.StartsWith('https://example.com')) { throw "Guest tab did not load example.com (got '$($result.guestUrl)')" }
+          if (-not $result.infoVersion) { throw "IPC info() failed in packaged EXE" }
+          if (-not $result.ytDlp) { throw "Media engine is missing from packaged resources" }
+          if (-not $result.mediaReady) { throw "Media engine did not run from the packaged EXE" }
+          Write-Host "Packaged EXE smoke test passed. Media source: $($result.mediaSource)"
+
+      - name: Publish artifact branch
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/dist/*.exe | Select-Object -First 1
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $chunkSize = 40MB
+          $parts = [int][Math]::Ceiling($bytes.Length / $chunkSize)
+          $dir = Join-Path $env:RUNNER_TEMP 'vela-artifact'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          for ($i = 0; $i -lt $parts; $i++) {
+            $offset = $i * $chunkSize
+            $len = [Math]::Min($chunkSize, $bytes.Length - $offset)
+            $chunk = New-Object byte[] $len
+            [Array]::Copy($bytes, $offset, $chunk, 0, $len)
+            [IO.File]::WriteAllBytes((Join-Path $dir ('part-{0:D3}.bin' -f $i)), $chunk)
+          }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          [ordered]@{
+            name = $exe.Name
+            size = $bytes.Length
+            sha256 = $sha
+            parts = $parts
+            builtAt = (Get-Date).ToUniversalTime().ToString('o')
+          } | ConvertTo-Json | Set-Content (Join-Path $dir 'manifest.json') -Encoding utf8
+          git config user.name "vela-build"
+          git config user.email "build@vela.invalid"
+          git checkout --orphan vela-artifact
+          git rm -rf . 2>$null
+          Get-ChildItem -Path $dir -File | ForEach-Object {
+            Copy-Item $_.FullName -Destination (Join-Path (Get-Location) $_.Name) -Force
+          }
+          git add manifest.json part-*.bin
+          git commit -m "Vela Windows build $sha"
+          git push --force origin vela-artifact

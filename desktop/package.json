@@ -1,0 +1,61 @@
+{
+  "name": "vela-browser",
+  "productName": "Vela Browser",
+  "version": "0.2.2",
+  "description": "Vela Browser — an independent privacy-first Windows browser with Shields, media extraction and a proxy tunnel.",
+  "main": "main.js",
+  "author": "Vela Browser",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.vela.browser",
+    "productName": "Vela Browser",
+    "copyright": "Vela Browser",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin/media-engine.bin",
+        "to": "media-engine.bin"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "VelaBrowser-${version}-portable.exe"
+    },
+    "portable": {
+      "artifactName": "VelaBrowser-${version}-portable.exe",
+      "requestExecutionLevel": "user"
+    },
+    "executableName": "Vela",
+    "electronLanguages": [
+      "en-US"
+    ]
+  }
+}

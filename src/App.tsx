@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Adb } from '@yume-chan/adb';
-import { Moon, PackagePlus, Sun, Usb, X } from 'lucide-react';
+import { Globe, Moon, PackagePlus, Sun, Usb, X } from 'lucide-react';
 import { AndroidDeviceFrame } from './components/android/AndroidDeviceFrame';
 import { WebAdbScreenPanel } from './components/webadb/WebAdbScreenPanel';
 import { SessionCodeGate } from './components/SessionCodeGate';
@@ -935,6 +935,15 @@ export default function App() {
 
   const primaryCtaIsConnect = runtimeMode === 'webadb' && !adb;
 
+  const handleOpenBrave = useCallback(() => {
+    const braveApp = apps.find((app) => app.builtInId === 'browser');
+    if (!braveApp) return;
+    setWholeScreen(false);
+    setRuntimeMode('sandbox');
+    setNavSection('emulator');
+    handleOpenApp(braveApp.id);
+  }, [apps, handleOpenApp]);
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {!unlocked && (
@@ -1012,7 +1021,16 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenBrave}
+              title="Open Brave in the local sandbox"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold bg-[#FB542B] text-white hover:bg-[#e04a24] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Brave</span>
+            </button>
             {primaryCtaIsConnect ? (
               <button
                 type="button"
@@ -1262,6 +1280,7 @@ export default function App() {
                 onUninstallApp={handleUninstallApp}
                 onClearStorage={handleClearStorage}
                 onRequestUpload={() => fileInputRef.current?.click()}
+                onVirtualFileSaved={() => void refreshFiles()}
                 onInstallSandboxApp={(app) => {
                   setApps((prev) => {
                     const withoutDup = prev.filter((a) => a.packageName !== app.packageName);
