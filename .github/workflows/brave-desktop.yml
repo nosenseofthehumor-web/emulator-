@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'desktop/**'
+      - 'desktop/main.js'
+      - 'desktop/preload.js'
+      - 'desktop/package.json'
+      - 'desktop/assets/**'
+      - 'desktop/bin/**'
       - 'src/desktop/**'
       - 'desktop.html'
       - 'vite.desktop.config.ts'
