@@ -54,6 +54,7 @@ export interface MediaProbeResult {
   options: MediaOption[];
   ffmpeg: boolean;
   error?: string;
+  details?: string;
 }
 
 export interface MediaJobProgress {
@@ -64,6 +65,9 @@ export interface MediaJobProgress {
   status: 'downloading' | 'completed' | 'failed' | 'cancelled';
   filePath?: string | null;
   error?: string | null;
+  details?: string | null;
+  note?: string | null;
+  attempt?: number;
   kind: 'media';
 }
 
@@ -113,11 +117,15 @@ export interface VelaApi {
     available: () => Promise<MediaAvailability>;
     repair: () => Promise<MediaRepairResult>;
     onRepairProgress: (callback: (progress: MediaRepairProgress) => void) => () => void;
-    probe: (url: string) => Promise<MediaProbeResult>;
+    probe: (
+      url: string,
+      options?: { cookiesFromBrowser?: string }
+    ) => Promise<MediaProbeResult>;
     download: (payload: {
       url: string;
       selector: string;
       title?: string;
+      cookiesFromBrowser?: string;
     }) => Promise<{ ok: boolean; id?: string; error?: string }>;
     cancel: (id: string) => Promise<boolean>;
     onProgress: (callback: (job: MediaJobProgress) => void) => () => void;

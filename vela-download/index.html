@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Download Vela Browser 0.2.0 for Windows</title>
+    <title>Download Vela Browser {{VERSION}} for Windows</title>
     <meta
       name="description"
-      content="Download Vela Browser 0.2.0, a portable Chromium-based browser for Windows with tabs, shields, media downloads and its own private start page."
+      content="Download Vela Browser {{VERSION}}, a portable Chromium-based browser for Windows with tabs, shields, media downloads and its own private start page."
     />
     <meta name="theme-color" content="#0b1220" />
     <style>
@@ -420,7 +420,7 @@
             <span class="brand-note">Windows desktop · portable</span>
           </span>
         </a>
-        <span class="version-pill">Version 0.2.0</span>
+        <span class="version-pill">Version {{VERSION}}</span>
       </header>
 
       <section class="hero">
@@ -432,7 +432,7 @@
             private start page. No installation required — just run the portable executable.
           </p>
           <div class="actions">
-            <a class="button" href="VelaBrowser-0.2.0-portable.exe" download>
+            <a class="button" href="{{FILE_NAME}}" download>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path
                   d="M12 3v11m0 0 4.2-4.2M12 14l-4.2-4.2M4.5 17.5v1.8A1.7 1.7 0 0 0 6.2 21h11.6a1.7 1.7 0 0 0 1.7-1.7v-1.8"
@@ -444,7 +444,7 @@
               </svg>
               Download for Windows
             </a>
-            <span class="meta"><strong>93.1 MB</strong> · Windows 10/11 x64 · portable EXE</span>
+            <span class="meta"><strong>{{SIZE_LABEL}}</strong> · Windows 10/11 x64 · portable EXE</span>
           </div>
         </div>
 
@@ -506,15 +506,15 @@
         </div>
         <div class="panel">
           <h2>File details</h2>
-          <p><strong>VelaBrowser-0.2.0-portable.exe</strong> · 97,622,196 bytes</p>
+          <p><strong>{{FILE_NAME}}</strong> · {{SIZE_BYTES}} bytes</p>
           <p>Verify the download with the SHA-256 below (Windows: <code>certutil -hashfile &lt;file&gt; SHA256</code>).</p>
-          <code class="hash">d1d111dc15f5caefbd65165c5ffc11d3e5a41ab356fcf803d9f7a055c8f0a47c</code>
+          <code class="hash">{{SHA256}}</code>
         </div>
       </section>
 
       <footer class="footer">
         <span>Vela Browser is its own project and is not affiliated with any other browser vendor.</span>
-        <a href="VelaBrowser-0.2.0-portable.exe.sha256" download>Checksum file</a>
+        <a href="{{FILE_NAME}}.sha256" download>Checksum file</a>
       </footer>
     </main>
   </body>

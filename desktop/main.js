@@ -526,6 +526,96 @@ function ffmpegAvailable() {
 
 const mediaJobs = new Map();
 
+/**
+ * yt-dlp can read cookies from the browser the person is already signed in to.
+ * This is the reliable way through YouTube's "confirm you're not a bot" wall.
+ */
+const MEDIA_COOKIE_SOURCES = new Set([
+  'chrome',
+  'edge',
+  'firefox',
+  'brave',
+  'chromium',
+  'opera',
+  'vivaldi',
+  'safari',
+]);
+
+function cookieSourceArgs(value) {
+  const source = String(value || '').trim().toLowerCase();
+  if (!MEDIA_COOKIE_SOURCES.has(source)) return [];
+  return ['--cookies-from-browser', source];
+}
+
+/**
+ * Turn yt-dlp's output into something a person can act on, while keeping the
+ * raw tail for the "Error details" section.
+ */
+function describeMediaFailure(rawOutput, code) {
+  const text = String(rawOutput || '');
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const details = lines.slice(-16).join('\n').slice(0, 8_000);
+  const lower = text.toLowerCase();
+  let message;
+
+  if (/sign in to confirm|not a bot|confirm you.{0,4}re not a bot|cookies-from-browser/.test(lower)) {
+    message =
+      'The site asked for a sign-in check. Set “Use cookies from” to the browser where you are signed in, then try again.';
+  } else if (/ffmpeg (is )?not (installed|found)|ffmpeg.*not found|postprocessing: ffmpeg/.test(lower)) {
+    message =
+      'This quality needs ffmpeg to merge audio and video. Choose a single-file quality instead.';
+  } else if (/requested format is not available|no video formats found/.test(lower)) {
+    message = 'That quality is not available for this video. Try another quality.';
+  } else if (/unsupported url|no suitable extractor|is not a valid url/.test(lower)) {
+    message = 'The media engine does not support this page. Paste the direct video page URL.';
+  } else if (/private video|video unavailable|removed by the uploader|not available in your country/.test(lower)) {
+    message = 'This video cannot be downloaded (private, removed or region-locked).';
+  } else if (/http error 403|forbidden/.test(lower)) {
+    message = 'The site refused the download (HTTP 403). Try again with cookies from your browser.';
+  } else if (/unable to extract|player response|nsig|signature|javascript runtime/.test(lower)) {
+    message =
+      'The site changed its player. Press Install media engine in Media to update yt-dlp, then retry.';
+  } else {
+    const lastLine = lines[lines.length - 1];
+    message = lastLine
+      ? lastLine.length > 260
+        ? `${lastLine.slice(0, 257)}…`
+        : lastLine
+      : `yt-dlp exited with code ${code}.`;
+  }
+
+  return { message, details: details || message };
+}
+
+function mediaSelectorAttempts(selector, hasFfmpeg) {
+  const attempts = [
+    selector,
+    'b[ext=mp4]/b',
+    'b[acodec!=none][vcodec!=none]/b',
+    hasFfmpeg ? 'bv*+ba/b' : 'worst[ext=mp4]/worst',
+    'worst',
+  ];
+  return [...new Set(attempts.map((value) => String(value || '').trim()).filter(Boolean))];
+}
+
+function shouldRetryMedia(rawOutput, attemptIndex, attempts) {
+  if (attemptIndex >= attempts.length - 1) return false;
+  const lower = String(rawOutput || '').toLowerCase();
+  if (
+    /sign in|not a bot|confirm you.{0,4}re not a bot|private video|video unavailable|removed by|not available in your country|unsupported url|no suitable extractor/.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+  return /requested format|no video formats|ffmpeg|merge|postprocessing|unable to download video data/.test(
+    lower
+  );
+}
+
 function buildMediaOptions(info, hasFfmpeg) {
   const formats = Array.isArray(info.formats) ? info.formats : [];
   const progressiveHeights = Array.from(
@@ -589,7 +679,7 @@ function buildMediaOptions(info, hasFfmpeg) {
   return options;
 }
 
-function probeMedia(rawUrl) {
+function probeMedia(rawUrl, cookiesFromBrowser) {
   return new Promise((resolve) => {
     const binary = mediaEnginePath();
     if (!binary) {
@@ -603,7 +693,14 @@ function probeMedia(rawUrl) {
       return;
     }
 
-    const args = ['-J', '--no-warnings', '--no-playlist', '--no-cache-dir', rawUrl];
+    const args = [
+      '-J',
+      '--no-warnings',
+      '--no-playlist',
+      '--no-cache-dir',
+      ...cookieSourceArgs(cookiesFromBrowser),
+      rawUrl,
+    ];
     const child = spawn(binary, args, { windowsHide: true });
     let stdout = '';
     let stderr = '';
@@ -633,10 +730,11 @@ function probeMedia(rawUrl) {
       settled = true;
       clearTimeout(timer);
       if (code !== 0) {
-        const lastLine = stderr.trim().split('\n').filter(Boolean).pop();
+        const failure = describeMediaFailure(stderr || stdout, code);
         resolve({
           ok: false,
-          error: lastLine || `yt-dlp exited with code ${code}.`,
+          error: failure.message,
+          details: failure.details,
           options: [],
           ffmpeg: ffmpegAvailable(),
         });
@@ -671,27 +769,19 @@ function startMediaDownload(payload) {
   const url = String(payload.url || '');
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'Only http(s) URLs can be downloaded.' };
 
-  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  } catch (error) {
+    return { ok: false, error: `Could not open the downloads folder: ${error.message}` };
+  }
+
   const id = `yt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const selector = payload.selector || 'b[ext=mp4]/b';
   const title = payload.title || 'Media';
   const outputTemplate = path.join(DOWNLOAD_DIR, '%(title).120B [%(id)s].%(ext)s');
+  const cookieArgs = cookieSourceArgs(payload.cookiesFromBrowser);
+  const attempts = mediaSelectorAttempts(selector, ffmpegAvailable());
 
-  const args = [
-    '--no-playlist',
-    '--newline',
-    '--windows-filenames',
-    '--no-mtime',
-    '--no-cache-dir',
-    '--no-color',
-    '-f',
-    selector,
-    '-o',
-    outputTemplate,
-    url,
-  ];
-
-  const child = spawn(binary, args, { windowsHide: true });
   const job = {
     id,
     title,
@@ -700,13 +790,26 @@ function startMediaDownload(payload) {
     status: 'downloading',
     filePath: null,
     error: null,
+    details: null,
+    note: null,
+    attempt: 1,
     kind: 'media',
   };
-  const entry = { child, job, lastEmit: 0 };
+  const entry = {
+    child: null,
+    job,
+    lastEmit: 0,
+    attempts,
+    cookieArgs,
+    stderrText: '',
+    stderrLines: [],
+    stdoutBuffer: '',
+    stdoutTail: [],
+    retryTimer: null,
+  };
   mediaJobs.set(id, entry);
   broadcast('media:progress', { ...job });
 
-  let stderr = '';
   const emit = (force = false) => {
     const now = Date.now();
     if (!force && now - entry.lastEmit < 120) return;
@@ -719,6 +822,11 @@ function startMediaDownload(payload) {
     if (percentMatch) {
       job.percent = Math.min(100, Number(percentMatch[1]));
       emit();
+      return;
+    }
+    if (line.trim()) {
+      entry.stdoutTail.push(line.trim());
+      if (entry.stdoutTail.length > 40) entry.stdoutTail.shift();
     }
     const destinationMatch = line.match(/\[download\]\s+Destination:\s*(.+)$/);
     if (destinationMatch) {
@@ -731,54 +839,134 @@ function startMediaDownload(payload) {
     }
   };
 
-  let stdoutBuffer = '';
-  child.stdout.on('data', (chunk) => {
-    stdoutBuffer += chunk.toString();
-    const lines = stdoutBuffer.split(/\r?\n/);
-    stdoutBuffer = lines.pop() || '';
-    lines.forEach(handleLine);
-  });
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk.toString();
-    const lines = stderr.split(/\r?\n/);
-    stderr = lines.pop() || '';
-    lines.forEach(handleLine);
-  });
-  child.on('error', (error) => {
+  const finishFailure = (rawOutput, code) => {
+    const failure = describeMediaFailure(rawOutput, code);
     job.status = 'failed';
-    job.error = error.message;
+    job.error = failure.message;
+    job.details = failure.details;
+    job.note = null;
     emit(true);
     mediaJobs.delete(id);
-  });
-  child.on('close', (code) => {
-    if (job.status === 'cancelled') {
+  };
+
+  const launch = (index) => {
+    if (mediaJobs.get(id) !== entry || job.status === 'cancelled') return;
+    entry.stderrText = '';
+    entry.stderrLines = [];
+    entry.stdoutBuffer = '';
+    entry.stdoutTail = [];
+    job.attempt = index + 1;
+    if (index > 0) {
+      job.status = 'downloading';
+      job.percent = 0;
+      job.filePath = null;
+      job.error = null;
+      job.details = null;
+      job.note = `Retry ${index + 1} of ${attempts.length}…`;
+    }
+
+    const args = [
+      '--no-playlist',
+      '--newline',
+      '--windows-filenames',
+      '--no-mtime',
+      '--no-cache-dir',
+      '--no-color',
+      '--socket-timeout',
+      '20',
+      '--retries',
+      '3',
+      '--fragment-retries',
+      '3',
+      ...cookieArgs,
+      '-f',
+      attempts[index],
+      '-o',
+      outputTemplate,
+      url,
+    ];
+
+    const child = spawn(binary, args, { windowsHide: true });
+    entry.child = child;
+    broadcast('media:progress', { ...job });
+
+    child.stdout.on('data', (chunk) => {
+      entry.stdoutBuffer += chunk.toString();
+      const lines = entry.stdoutBuffer.split(/\r?\n/);
+      entry.stdoutBuffer = lines.pop() || '';
+      lines.forEach(handleLine);
+    });
+    child.stderr.on('data', (chunk) => {
+      entry.stderrText += chunk.toString();
+      const lines = entry.stderrText.split(/\r?\n/);
+      entry.stderrText = lines.pop() || '';
+      lines.forEach((line) => {
+        if (line.trim()) {
+          entry.stderrLines.push(line.trim());
+          if (entry.stderrLines.length > 40) entry.stderrLines.shift();
+        }
+        handleLine(line);
+      });
+    });
+    child.on('error', (error) => {
+      if (job.status === 'cancelled') return;
+      job.status = 'failed';
+      job.error = `Could not start yt-dlp: ${error.message}`;
+      job.details = null;
+      job.note = null;
       emit(true);
       mediaJobs.delete(id);
-      return;
-    }
-    if (code === 0) {
-      job.status = 'completed';
-      job.percent = 100;
-      if (!job.filePath) {
-        // Find the newest file in the download folder as a fallback.
-        try {
-          const files = fs
-            .readdirSync(DOWNLOAD_DIR)
-            .map((name) => ({ name, mtime: fs.statSync(path.join(DOWNLOAD_DIR, name)).mtimeMs }))
-            .sort((a, b) => b.mtime - a.mtime);
-          if (files[0]) job.filePath = path.join(DOWNLOAD_DIR, files[0].name);
-        } catch {
-          /* ignore */
-        }
+    });
+    child.on('close', (code) => {
+      if (job.status === 'cancelled') {
+        emit(true);
+        mediaJobs.delete(id);
+        return;
       }
-    } else {
-      job.status = 'failed';
-      job.error = stderr.trim().split('\n').filter(Boolean).pop() || `yt-dlp exited with code ${code}.`;
-    }
-    emit(true);
-    mediaJobs.delete(id);
-  });
+      if (code === 0) {
+        job.status = 'completed';
+        job.percent = 100;
+        job.note = null;
+        job.details = null;
+        if (!job.filePath) {
+          // Find the newest finished file in the download folder as a fallback.
+          try {
+            const files = fs
+              .readdirSync(DOWNLOAD_DIR)
+              .filter((name) => !/\.(part|ytdl|temp)$/i.test(name))
+              .map((name) => ({ name, mtime: fs.statSync(path.join(DOWNLOAD_DIR, name)).mtimeMs }))
+              .sort((a, b) => b.mtime - a.mtime);
+            if (files[0]) job.filePath = path.join(DOWNLOAD_DIR, files[0].name);
+          } catch {
+            /* ignore */
+          }
+        }
+        emit(true);
+        mediaJobs.delete(id);
+        return;
+      }
 
+      const raw = [...entry.stderrLines, entry.stderrText].join('\n').trim() || entry.stdoutTail.join('\n');
+      if (shouldRetryMedia(raw, index, attempts)) {
+        job.status = 'downloading';
+        job.error = null;
+        job.details = null;
+        job.note = `Retrying with another quality (${index + 2} of ${attempts.length})…`;
+        job.percent = 0;
+        job.filePath = null;
+        entry.child = null;
+        emit(true);
+        entry.retryTimer = setTimeout(() => {
+          entry.retryTimer = null;
+          launch(index + 1);
+        }, 450);
+        return;
+      }
+      finishFailure(raw, code);
+    });
+  };
+
+  launch(0);
   return { ok: true, id };
 }
 
@@ -1167,15 +1355,31 @@ ipcMain.handle('media:available', () => mediaEngineStatus());
 
 ipcMain.handle('media:repair', (event) => repairMediaEngine(event));
 
-ipcMain.handle('media:probe', (_event, url) => probeMedia(String(url || '')));
+ipcMain.handle('media:probe', (_event, payload) => {
+  const url = typeof payload === 'string' ? payload : payload && payload.url;
+  const cookies = payload && typeof payload === 'object' ? payload.cookiesFromBrowser : '';
+  return probeMedia(String(url || ''), cookies);
+});
 
 ipcMain.handle('media:download', (_event, payload) => startMediaDownload(payload || {}));
 
 ipcMain.handle('media:cancel', (_event, id) => {
-  const entry = mediaJobs.get(String(id));
+  const key = String(id);
+  const entry = mediaJobs.get(key);
   if (!entry) return false;
   entry.job.status = 'cancelled';
-  entry.child.kill();
+  entry.job.note = null;
+  if (entry.retryTimer) {
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = null;
+  }
+  try {
+    if (entry.child) entry.child.kill();
+  } catch {
+    /* already gone */
+  }
+  broadcast('media:progress', { ...entry.job });
+  mediaJobs.delete(key);
   return true;
 });
 

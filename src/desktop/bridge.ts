@@ -41,7 +41,7 @@ const browserMock: VelaApi = {
     }),
     repair: async () => ({ ok: false, error: 'Media repair requires the desktop build.' }),
     onRepairProgress: noopUnsubscribe,
-    probe: async () => ({
+    probe: async (_url, _options) => ({
       ok: false,
       options: [],
       ffmpeg: false,

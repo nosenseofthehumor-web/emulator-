@@ -442,8 +442,9 @@ export function DownloadsPanel({
                   ? 'Cancelled'
                   : job.status === 'completed'
                     ? job.filePath || 'Completed'
-                    : `${job.percent.toFixed(0)}%`
+                    : job.note || `${job.percent.toFixed(0)}%`
             }
+            details={job.status === 'failed' ? job.details : null}
             percent={job.percent}
             state={job.status}
             icon={<Video className="h-4 w-4" />}
@@ -516,6 +517,7 @@ export function DownloadsPanel({
 function DownloadCard({
   name,
   detail,
+  details,
   percent,
   state,
   icon,
@@ -523,6 +525,7 @@ function DownloadCard({
 }: {
   name: string;
   detail: string;
+  details?: string | null;
   percent: number;
   state: string;
   icon: React.ReactNode;
@@ -553,6 +556,14 @@ function DownloadCard({
             style={{ width: `${Math.min(100, Math.max(3, percent))}%` }}
           />
         </div>
+      )}
+      {details && (
+        <details className="mt-2 text-[10px] text-slate-500">
+          <summary className="cursor-pointer select-none">Show yt-dlp output</summary>
+          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 text-[10px] leading-relaxed">
+            {details}
+          </pre>
+        </details>
       )}
     </div>
   );
@@ -607,6 +618,8 @@ export function MediaPanel({
   const [result, setResult] = useState<MediaProbeResult | null>(null);
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
+  const [errorDetails, setErrorDetails] = useState('');
+  const [cookiesFromBrowser, setCookiesFromBrowser] = useState('');
   const [starting, setStarting] = useState(false);
   const [localAvailability, setLocalAvailability] = useState<MediaAvailability | null>(availability);
   const [repairing, setRepairing] = useState(false);
@@ -647,12 +660,14 @@ export function MediaPanel({
     if (!clean) return;
     setLoading(true);
     setError('');
+    setErrorDetails('');
     setResult(null);
     try {
-      const response = await bridge.media.probe(clean);
+      const response = await bridge.media.probe(clean, { cookiesFromBrowser });
       setResult(response);
       if (!response.ok) {
         setError(response.error || 'Could not analyse that page.');
+        setErrorDetails(response.details || '');
         return;
       }
       const preferred = response.options.find((option) => option.id === 'best') ?? response.options[0];
@@ -683,6 +698,7 @@ export function MediaPanel({
       url: target,
       selector: option.selector,
       title: result.title || 'Media',
+      cookiesFromBrowser,
     });
     setStarting(false);
     if (!response.ok || !response.id) {
@@ -731,6 +747,21 @@ export function MediaPanel({
         </button>
       </div>
 
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+        <span>If the site asks you to sign in:</span>
+        <select
+          value={cookiesFromBrowser}
+          onChange={(event) => setCookiesFromBrowser(event.target.value)}
+          className="rounded-md border border-white/10 bg-[#0d1014] px-2 py-1 text-[11px] text-slate-200 focus:border-[#2DD4BF]/60 focus:outline-none"
+        >
+          <option value="">No browser cookies</option>
+          <option value="chrome">Use Chrome cookies</option>
+          <option value="edge">Use Edge cookies</option>
+          <option value="firefox">Use Firefox cookies</option>
+          <option value="brave">Use Brave cookies</option>
+        </select>
+      </div>
+
       {localAvailability && !localAvailability.ytDlp && (
         <div className="mt-3 rounded-xl border border-[#2DD4BF]/25 bg-[#2DD4BF]/5 p-3">
           <div className="flex items-start gap-2.5">
@@ -771,7 +802,15 @@ export function MediaPanel({
 
       {error && (
         <div className="mt-3 rounded-xl border border-red-400/25 bg-red-400/10 px-3 py-2 text-[11px] leading-relaxed text-red-200">
-          {error}
+          <p>{error}</p>
+          {errorDetails && (
+            <details className="mt-1.5 text-red-200/80">
+              <summary className="cursor-pointer select-none">Show yt-dlp output</summary>
+              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/25 p-2 text-[10px] leading-relaxed">
+                {errorDetails}
+              </pre>
+            </details>
+          )}
         </div>
       )}
 

@@ -3,86 +3,134 @@
  * Vela download site build.
  *
  * The Windows package is produced by the Windows CI job and published to the
- * `vela-artifact` branch in three 40 MB pieces (GitHub rejects any single file
- * above 100 MB, and this repository also keeps generated binaries out of its
- * normal history). This script runs on the Vercel build machine: it downloads
- * the three pieces, checks the byte count and SHA-256 against the manifest,
+ * `vela-artifact` branch as a manifest plus 40 MB pieces (GitHub rejects a
+ * single file above 100 MB). This script runs on the Vercel build machine: it
+ * reads the manifest, downloads the pieces, checks the byte count and SHA-256,
  * and writes one plain `.exe` into the static output directory. Visitors get a
- * normal direct download from Vercel; no JavaScript assembly, no GitHub links.
+ * normal direct download; there is no client-side assembly and no GitHub link.
  */
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = 'nosenseofthehumor-web/emulator-';
 const REF = 'vela-artifact';
-const PARTS = ['part-000.bin', 'part-001.bin', 'part-002.bin'];
-const FILE_NAME = 'VelaBrowser-0.2.0-portable.exe';
-const EXPECTED_SIZE = 97_622_196;
-const EXPECTED_SHA256 =
-  'd1d111dc15f5caefbd65165c5ffc11d3e5a41ab356fcf803d9f7a055c8f0a47c';
-
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATE = path.join(HERE, 'index.html');
 const OUT_DIR = path.join(HERE, 'public');
-const OUT_FILE = path.join(OUT_DIR, FILE_NAME);
 
-async function downloadPart(part) {
-  const url = `https://github.com/${REPO}/raw/${REF}/${part}`;
+async function fetchBytes(url, label) {
   const response = await fetch(url, { redirect: 'follow' });
   if (!response.ok) {
-    throw new Error(`Could not download ${part}: HTTP ${response.status}`);
+    throw new Error(`Could not download ${label}: HTTP ${response.status}`);
   }
   const buffer = Buffer.from(await response.arrayBuffer());
-  console.log(`${part}: ${buffer.length.toLocaleString('en-US')} bytes`);
+  console.log(`${label}: ${buffer.length.toLocaleString('en-US')} bytes`);
   return buffer;
 }
 
-async function loadBytes() {
-  // Local verification helper: point at the already-built package instead of
-  // downloading it again. Vercel never sets this.
-  if (process.env.VELA_LOCAL_EXE) {
-    console.log(`Using local package ${process.env.VELA_LOCAL_EXE}`);
-    return readFile(process.env.VELA_LOCAL_EXE);
+async function readManifest() {
+  const url = `https://github.com/${REPO}/raw/${REF}/manifest.json`;
+  const buffer = await fetchBytes(url, 'manifest.json');
+  const manifest = JSON.parse(buffer.toString('utf8'));
+  if (
+    !manifest ||
+    typeof manifest.name !== 'string' ||
+    !/^VelaBrowser-\d+\.\d+\.\d+-portable\.exe$/.test(manifest.name) ||
+    !Number.isInteger(manifest.size) ||
+    !/^[a-f0-9]{64}$/i.test(String(manifest.sha256 || '')) ||
+    !Number.isInteger(manifest.parts) ||
+    manifest.parts < 1 ||
+    manifest.parts > 20
+  ) {
+    throw new Error('The artifact manifest is incomplete or invalid.');
   }
+  return manifest;
+}
 
+async function loadLocalPackage() {
+  const file = process.env.VELA_LOCAL_EXE;
+  if (!file) return null;
+  console.log(`Using local package ${file}`);
+  const bytes = await readFile(file);
+  return {
+    name: path.basename(file),
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    bytes,
+  };
+}
+
+async function loadRemotePackage() {
+  const manifest = await readManifest();
   const chunks = [];
-  for (const part of PARTS) {
-    chunks.push(await downloadPart(part));
+  for (let index = 0; index < manifest.parts; index += 1) {
+    const part = `part-${String(index).padStart(3, '0')}.bin`;
+    chunks.push(await fetchBytes(`https://github.com/${REPO}/raw/${REF}/${part}`, part));
   }
-  return Buffer.concat(chunks);
+  return {
+    name: manifest.name,
+    size: manifest.size,
+    sha256: String(manifest.sha256).toLowerCase(),
+    bytes: Buffer.concat(chunks),
+  };
+}
+
+function formatSize(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderPage(pkg) {
+  const version = pkg.name.match(/^VelaBrowser-(\d+\.\d+\.\d+)-portable\.exe$/)?.[1] || '0.0.0';
+  const replacements = {
+    '{{FILE_NAME}}': pkg.name,
+    '{{VERSION}}': version,
+    '{{SIZE_BYTES}}': pkg.size.toLocaleString('en-US'),
+    '{{SIZE_LABEL}}': formatSize(pkg.size),
+    '{{SHA256}}': pkg.sha256,
+  };
+  return readFile(TEMPLATE, 'utf8').then((template) => {
+    let html = template;
+    for (const [token, value] of Object.entries(replacements)) {
+      html = html.split(token).join(value);
+    }
+    if (html.includes('{{')) {
+      throw new Error('The download page still contains an unreplaced placeholder.');
+    }
+    return html;
+  });
 }
 
 async function main() {
-  const bytes = await loadBytes();
+  const pkg = (await loadLocalPackage()) || (await loadRemotePackage());
 
-  const size = bytes.length;
-  if (size !== EXPECTED_SIZE) {
+  if (pkg.bytes.length !== pkg.size) {
     throw new Error(
-      `Package is ${size.toLocaleString('en-US')} bytes, expected ${EXPECTED_SIZE.toLocaleString('en-US')}`,
+      `Package is ${pkg.bytes.length.toLocaleString('en-US')} bytes, expected ${pkg.size.toLocaleString('en-US')}`,
     );
   }
 
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  if (sha256 !== EXPECTED_SHA256) {
-    throw new Error(`SHA-256 mismatch: got ${sha256}`);
+  const sha256 = createHash('sha256').update(pkg.bytes).digest('hex');
+  if (sha256 !== pkg.sha256) {
+    throw new Error(`SHA-256 mismatch: got ${sha256}, expected ${pkg.sha256}`);
   }
-
-  if (bytes.subarray(0, 2).toString('ascii') !== 'MZ') {
+  if (pkg.bytes.subarray(0, 2).toString('ascii') !== 'MZ') {
     throw new Error('Downloaded payload is not a Windows executable (missing MZ header)');
   }
 
+  const html = await renderPage(pkg);
   await mkdir(OUT_DIR, { recursive: true });
-  await writeFile(OUT_FILE, bytes);
-  await copyFile(path.join(HERE, 'index.html'), path.join(OUT_DIR, 'index.html'));
+  await writeFile(path.join(OUT_DIR, pkg.name), pkg.bytes);
+  await writeFile(path.join(OUT_DIR, 'index.html'), html);
   await writeFile(
-    path.join(OUT_DIR, `${FILE_NAME}.sha256`),
-    `${sha256}  ${FILE_NAME}\n`,
+    path.join(OUT_DIR, `${pkg.name}.sha256`),
+    `${sha256}  ${pkg.name}\n`,
     'utf8',
   );
 
-  console.log(`Wrote ${OUT_FILE}`);
-  console.log(`Size: ${size.toLocaleString('en-US')} bytes`);
+  console.log(`Wrote ${path.join(OUT_DIR, pkg.name)}`);
+  console.log(`Size: ${pkg.size.toLocaleString('en-US')} bytes`);
   console.log(`SHA-256: ${sha256}`);
 }
 

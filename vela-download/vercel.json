@@ -5,11 +5,11 @@
   "installCommand": "echo skip-install",
   "headers": [
     {
-      "source": "/VelaBrowser-0.2.0-portable.exe",
+      "source": "/(.*\\.exe)",
       "headers": [
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"VelaBrowser-0.2.0-portable.exe\""
+          "value": "attachment"
         },
         {
           "key": "Cache-Control",

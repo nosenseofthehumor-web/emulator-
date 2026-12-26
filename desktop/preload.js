@@ -40,7 +40,11 @@ contextBridge.exposeInMainWorld('vela', {
     available: () => ipcRenderer.invoke('media:available'),
     repair: () => ipcRenderer.invoke('media:repair'),
     onRepairProgress: (callback) => subscribe('media:repair-progress', callback),
-    probe: (url) => ipcRenderer.invoke('media:probe', url),
+    probe: (url, options) =>
+      ipcRenderer.invoke('media:probe', {
+        url,
+        cookiesFromBrowser: (options && options.cookiesFromBrowser) || '',
+      }),
     download: (payload) => ipcRenderer.invoke('media:download', payload),
     cancel: (id) => ipcRenderer.invoke('media:cancel', id),
     onProgress: (callback) => subscribe('media:progress', callback),

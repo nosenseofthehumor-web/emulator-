@@ -17,6 +17,9 @@ and defaults.
 - Media extraction: YouTube, Vimeo and ~1,800 sites; single-file MP4 or audio-only M4A.
   The media engine ships twice and self-repairs if Windows removes it. 1080p+ merges appear when
   `ffmpeg` is on PATH.
+- Media failures now show yt-dlp's real output instead of only “exited with code 1”. Vela retries
+  the next available quality automatically, and can use cookies from Chrome, Edge, Firefox or
+  Brave when a site asks for a sign-in check.
 - VPN/proxy panel with real Chromium proxy routing for your own SOCKS5/HTTP proxy.
 - Local rewards ledger, history, bookmarks, start page and settings.
 
