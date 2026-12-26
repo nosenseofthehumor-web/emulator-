@@ -34,7 +34,7 @@ import {
   SEARCH_ENGINES,
   VPN_REGIONS,
   vpnRegionById,
-} from '../components/android/apps/brave/model';
+} from './model';
 import { bridge } from './bridge';
 import { formatBytes, formatDuration, hostLabel, relativeTime } from './format';
 import type {
@@ -44,6 +44,7 @@ import type {
   HistoryEntry,
   MediaAvailability,
   MediaJobProgress,
+  MediaRepairProgress,
   MediaProbeResult,
   NativeDownload,
   RewardsState,
@@ -76,7 +77,7 @@ export function PanelFrame({
       className={`absolute top-3 z-40 ${side === 'left' ? 'left-3' : 'right-3'} ${width} overflow-hidden rounded-2xl border border-white/10 bg-[#14171d]/97 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] backdrop-blur-xl`}
     >
       <div className="flex items-start gap-3 border-b border-white/[0.07] px-4 py-3.5">
-        {icon && <div className="mt-0.5 text-[#FB542B]">{icon}</div>}
+        {icon && <div className="mt-0.5 text-[#2DD4BF]">{icon}</div>}
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
           {subtitle && <p className="mt-0.5 truncate text-[11px] text-slate-500">{subtitle}</p>}
@@ -179,7 +180,7 @@ export function ShieldsPanel({
         </div>
         <div
           className={`flex h-11 w-11 items-center justify-center rounded-2xl ${
-            enabled && !siteDisabled ? 'bg-[#FB542B]/20 text-[#FB542B]' : 'bg-white/5 text-slate-500'
+            enabled && !siteDisabled ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]' : 'bg-white/5 text-slate-500'
           }`}
         >
           {enabled && !siteDisabled ? <ShieldCheck className="h-5 w-5" /> : <ShieldOff className="h-5 w-5" />}
@@ -216,7 +217,7 @@ export function ShieldsPanel({
           <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-white/[0.06] bg-black/20 p-2">
             {blockedHosts.map((entry) => (
               <div key={entry} className="flex items-center gap-2 px-1 py-0.5 text-[11px] text-slate-400">
-                <Ban className="h-3 w-3 text-[#FB542B]" />
+                <Ban className="h-3 w-3 text-[#2DD4BF]" />
                 <span className="truncate font-mono">{entry}</span>
               </div>
             ))}
@@ -265,7 +266,7 @@ export function Toggle({ checked }: { checked: boolean }) {
   return (
     <span
       className={`relative h-5 w-9 shrink-0 rounded-full transition ${
-        checked ? 'bg-[#FB542B]' : 'bg-slate-700'
+        checked ? 'bg-[#2DD4BF]' : 'bg-slate-700'
       }`}
     >
       <span
@@ -316,7 +317,7 @@ export function MenuPanel({
       id: 'media',
       label: 'Media extraction',
       icon: <Video className="h-4 w-4" />,
-      hint: mediaAvailable ? 'yt-dlp ready' : 'binary missing',
+      hint: mediaAvailable ? 'engine ready' : 'engine missing',
       accent: true,
     },
     { id: 'vpn', label: 'VPN & proxy', icon: <Zap className="h-4 w-4" /> },
@@ -324,7 +325,7 @@ export function MenuPanel({
   ];
 
   return (
-    <PanelFrame title="Brave Desktop" subtitle={privateTab ? 'Private tab active' : 'On the record'} onClose={onClose} width="w-[330px]">
+    <PanelFrame title="Vela Browser" subtitle={privateTab ? 'Private tab active' : 'On the record'} onClose={onClose} width="w-[330px]">
       <div className="space-y-0.5">
         {items.map((item) => (
           <button
@@ -332,10 +333,10 @@ export function MenuPanel({
             type="button"
             onClick={() => onAction(item.id)}
             className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] transition hover:bg-white/[0.06] ${
-              item.accent ? 'text-[#FB542B]' : 'text-slate-300'
+              item.accent ? 'text-[#2DD4BF]' : 'text-slate-300'
             }`}
           >
-            <span className={item.accent ? 'text-[#FB542B]' : 'text-slate-500'}>{item.icon}</span>
+            <span className={item.accent ? 'text-[#2DD4BF]' : 'text-slate-500'}>{item.icon}</span>
             <span className="flex-1">{item.label}</span>
             {item.hint && <span className="text-[10px] text-slate-600">{item.hint}</span>}
           </button>
@@ -402,7 +403,7 @@ export function DownloadsPanel({
   return (
     <PanelFrame
       title="Downloads"
-      subtitle={downloadDir || 'Brave Desktop folder'}
+      subtitle={downloadDir || 'Vela Browser folder'}
       icon={<Download className="h-5 w-5" />}
       onClose={onClose}
       width="w-[400px]"
@@ -424,7 +425,7 @@ export function DownloadsPanel({
           <FileDown className="mx-auto h-7 w-7 text-slate-600" />
           <p className="mt-2 text-sm text-slate-400">No downloads yet</p>
           <p className="mt-1 text-[11px] text-slate-600">
-            Files land in the Brave Desktop folder. YouTube and Vimeo pages can be extracted as MP4 or M4A.
+            Files land in the Vela Browser folder. YouTube and Vimeo pages can be extracted as MP4 or M4A.
           </p>
         </div>
       )}
@@ -532,7 +533,7 @@ function DownloadCard({
   return (
     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
       <div className="flex items-start gap-2.5">
-        <span className={`mt-0.5 ${done ? 'text-emerald-400' : failed ? 'text-red-400' : 'text-[#FB542B]'}`}>
+        <span className={`mt-0.5 ${done ? 'text-emerald-400' : failed ? 'text-red-400' : 'text-[#2DD4BF]'}`}>
           {icon}
         </span>
         <div className="min-w-0 flex-1">
@@ -548,7 +549,7 @@ function DownloadCard({
       {!done && !failed && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
           <div
-            className="h-full rounded-full bg-[#FB542B] transition-[width]"
+            className="h-full rounded-full bg-[#2DD4BF] transition-[width]"
             style={{ width: `${Math.min(100, Math.max(3, percent))}%` }}
           />
         </div>
@@ -587,6 +588,7 @@ export function MediaPanel({
   availability,
   jobs,
   onJobStarted,
+  onAvailabilityChanged,
   onOpenDownloads,
   onToast,
   onClose,
@@ -595,6 +597,7 @@ export function MediaPanel({
   availability: MediaAvailability | null;
   jobs: MediaJobProgress[];
   onJobStarted: (job: MediaJobProgress) => void;
+  onAvailabilityChanged: (next: MediaAvailability) => void;
   onOpenDownloads: () => void;
   onToast: (message: string) => void;
   onClose: () => void;
@@ -605,6 +608,39 @@ export function MediaPanel({
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const [localAvailability, setLocalAvailability] = useState<MediaAvailability | null>(availability);
+  const [repairing, setRepairing] = useState(false);
+  const [repairState, setRepairState] = useState<MediaRepairProgress | null>(null);
+
+  useEffect(() => {
+    setLocalAvailability(availability);
+  }, [availability]);
+
+  useEffect(
+    () => bridge.media.onRepairProgress((progress) => setRepairState(progress)),
+    []
+  );
+
+  const installEngine = async () => {
+    setRepairing(true);
+    setError('');
+    const response = await bridge.media.repair();
+    setRepairing(false);
+    const next = await bridge.media.available().catch(() => null);
+    if (next) {
+      setLocalAvailability(next);
+      onAvailabilityChanged(next);
+    }
+    if (!response.ok) {
+      const message = response.error || 'Could not install the media engine.';
+      setRepairState({ stage: 'failed', percent: 100, message });
+      setError(message);
+      return;
+    }
+    setRepairState({ stage: 'ready', percent: 100, message: 'Media engine ready.' });
+    onToast('Media engine installed — extraction is ready.');
+    if (initialUrl) void probe(initialUrl);
+  };
 
   const probe = async (target: string) => {
     const clean = target.trim();
@@ -689,15 +725,47 @@ export function MediaPanel({
           type="button"
           onClick={() => void probe(url)}
           disabled={loading}
-          className="rounded-lg bg-[#FB542B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#ff6a45] disabled:opacity-50"
+          className="rounded-lg bg-[#2DD4BF] px-3 py-1.5 text-xs font-semibold text-[#04211f] transition hover:bg-[#5EEAD4] disabled:opacity-50"
         >
           {loading ? 'Analysing…' : 'Analyse'}
         </button>
       </div>
 
-      {availability && !availability.ytDlp && (
-        <div className="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
-          yt-dlp.exe was not found in this build, so extraction is unavailable. The Windows release bundles it.
+      {localAvailability && !localAvailability.ytDlp && (
+        <div className="mt-3 rounded-xl border border-[#2DD4BF]/25 bg-[#2DD4BF]/5 p-3">
+          <div className="flex items-start gap-2.5">
+            <Download className="mt-0.5 h-4 w-4 shrink-0 text-[#2DD4BF]" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-semibold text-slate-100">Install the media engine</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                It ships inside this app as a protected copy. Installing extracts that copy, or downloads it
+                once if Windows removed the file.
+              </p>
+              <button
+                type="button"
+                onClick={() => void installEngine()}
+                disabled={repairing}
+                className="mt-2 rounded-lg bg-[#2DD4BF] px-3 py-1.5 text-[11px] font-semibold text-[#04211f] transition hover:bg-[#5EEAD4] disabled:opacity-50"
+              >
+                {repairing ? 'Installing…' : 'Install media engine'}
+              </button>
+              {repairState && (
+                <div className="mt-2">
+                  <p className={`text-[10px] ${repairState.stage === 'failed' ? 'text-red-300' : 'text-slate-500'}`}>
+                    {repairState.message}
+                  </p>
+                  {repairState.stage !== 'ready' && repairState.stage !== 'failed' && (
+                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-[#2DD4BF] transition-[width]"
+                        style={{ width: `${Math.max(4, repairState.percent)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -747,16 +815,16 @@ export function MediaPanel({
                 onClick={() => setSelected(option.id)}
                 className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
                   selected === option.id
-                    ? 'border-[#FB542B]/60 bg-[#FB542B]/10'
+                    ? 'border-[#2DD4BF]/60 bg-[#2DD4BF]/10'
                     : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
                 }`}
               >
                 <span
                   className={`flex h-4 w-4 items-center justify-center rounded-full border ${
-                    selected === option.id ? 'border-[#FB542B] bg-[#FB542B]' : 'border-slate-600'
+                    selected === option.id ? 'border-[#2DD4BF] bg-[#2DD4BF]' : 'border-slate-600'
                   }`}
                 >
-                  {selected === option.id && <Check className="h-2.5 w-2.5 text-white" />}
+                  {selected === option.id && <Check className="h-2.5 w-2.5 text-[#04211f]" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[12px] font-medium text-slate-200">{option.label}</span>
@@ -772,14 +840,14 @@ export function MediaPanel({
           </div>
 
           {activeJob && (
-            <div className="mt-3 rounded-xl border border-[#FB542B]/25 bg-[#FB542B]/5 p-3">
+            <div className="mt-3 rounded-xl border border-[#2DD4BF]/25 bg-[#2DD4BF]/5 p-3">
               <div className="flex items-center justify-between text-[11px] text-slate-300">
                 <span className="truncate">Extracting…</span>
                 <span>{activeJob.percent.toFixed(0)}%</span>
               </div>
               <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full bg-[#FB542B]"
+                  className="h-full bg-[#2DD4BF]"
                   style={{ width: `${Math.max(4, activeJob.percent)}%` }}
                 />
               </div>
@@ -791,7 +859,7 @@ export function MediaPanel({
               type="button"
               onClick={() => void start()}
               disabled={!selected || starting}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#FB542B] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#ff6a45] disabled:opacity-50"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2DD4BF] px-4 py-2.5 text-sm font-semibold text-[#04211f] transition hover:bg-[#5EEAD4] disabled:opacity-50"
             >
               <MonitorDown className="h-4 w-4" />
               {starting ? 'Starting…' : 'Download'}
@@ -878,7 +946,7 @@ export function VpnPanel({
             className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
               connected
                 ? 'border border-white/15 text-slate-200 hover:bg-white/5'
-                : 'bg-[#FB542B] text-white hover:bg-[#ff6a45]'
+                : 'bg-[#2DD4BF] text-[#04211f] hover:bg-[#5EEAD4]'
             } disabled:opacity-50`}
           >
             {connected ? 'Disconnect' : vpn.status === 'connecting' ? 'Please wait' : 'Connect'}
@@ -910,7 +978,7 @@ export function VpnPanel({
               type="button"
               onClick={() => onRegion(item.id)}
               className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition ${
-                vpn.regionId === item.id ? 'bg-[#FB542B]/10 text-[#FB542B]' : 'text-slate-300 hover:bg-white/5'
+                vpn.regionId === item.id ? 'bg-[#2DD4BF]/10 text-[#2DD4BF]' : 'text-slate-300 hover:bg-white/5'
               }`}
             >
               <span>{item.flag}</span>
@@ -927,7 +995,7 @@ export function VpnPanel({
 
       <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
         <div className="flex items-center gap-2 text-[12px] font-medium text-slate-200">
-          <Globe2 className="h-3.5 w-3.5 text-[#FB542B]" /> Route traffic through a real proxy
+          <Globe2 className="h-3.5 w-3.5 text-[#2DD4BF]" /> Route traffic through a real proxy
         </div>
         <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
           The region list is a product prototype. Actual routing uses Chromium’s proxy stack: point it at
@@ -938,7 +1006,7 @@ export function VpnPanel({
             value={proxyDraft}
             onChange={(event) => setProxyDraft(event.target.value)}
             placeholder="socks5://127.0.0.1:1080"
-            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0d1014] px-2.5 py-1.5 font-mono text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-[#FB542B]/50 focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0d1014] px-2.5 py-1.5 font-mono text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-[#2DD4BF]/50 focus:outline-none"
             spellCheck={false}
           />
           <button
@@ -975,14 +1043,14 @@ export function RewardsPanel({
 }) {
   return (
     <PanelFrame
-      title="Brave Rewards"
+      title="Vela Rewards"
       subtitle="Sample ledger · stored on this device"
       icon={<Gift className="h-5 w-5" />}
       onClose={onClose}
       width="w-[360px]"
     >
-      <div className="rounded-2xl border border-[#FB542B]/20 bg-gradient-to-br from-[#FB542B]/15 to-transparent p-4">
-        <p className="text-[10px] uppercase tracking-[0.18em] text-[#FB542B]">BAT balance</p>
+      <div className="rounded-2xl border border-[#2DD4BF]/20 bg-gradient-to-br from-[#2DD4BF]/15 to-transparent p-4">
+        <p className="text-[10px] uppercase tracking-[0.18em] text-[#2DD4BF]">BAT balance</p>
         <p className="mt-1 text-3xl font-semibold text-white">{rewards.bat.toFixed(2)}</p>
         <p className="mt-1 text-[11px] text-slate-400">
           {rewards.ads} sample ads this session · {rewards.earned.toFixed(2)} BAT earned
@@ -990,7 +1058,7 @@ export function RewardsPanel({
         <button
           type="button"
           onClick={onClaim}
-          className="mt-3 w-full rounded-xl bg-[#FB542B] py-2 text-xs font-semibold text-white transition hover:bg-[#ff6a45]"
+          className="mt-3 w-full rounded-xl bg-[#2DD4BF] py-2 text-xs font-semibold text-[#04211f] transition hover:bg-[#5EEAD4]"
         >
           Watch a sample ad · earn BAT
         </button>
@@ -1094,7 +1162,7 @@ export function BookmarksPanel({
         <div className="space-y-1">
           {bookmarks.map((bookmark) => (
             <div key={bookmark.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/5">
-              <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#FB542B]" />
+              <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#2DD4BF]" />
               <button type="button" onClick={() => onOpen(bookmark.url)} className="min-w-0 flex-1 text-left">
                 <span className="block truncate text-[12px] text-slate-200">{bookmark.title}</span>
                 <span className="block truncate text-[10px] text-slate-600">{hostLabel(bookmark.url)}</span>
@@ -1139,6 +1207,7 @@ export function SettingsModal({
   onClearData,
   onOpenPath,
   onOpenExternal,
+  onOpenMedia,
   onClose,
 }: {
   settings: DesktopSettings;
@@ -1150,6 +1219,7 @@ export function SettingsModal({
   onClearData: () => void;
   onOpenPath: (path: string) => void;
   onOpenExternal: (url: string) => void;
+  onOpenMedia: () => void;
   onClose: () => void;
 }) {
   return (
@@ -1186,7 +1256,7 @@ export function SettingsModal({
           </select>
         </div>
         <SettingRow
-          label="Brave Brief on the new tab"
+          label="Vela Brief on the new tab"
           description="Show the curated sample cards."
           checked={settings.showNews}
           onChange={() => onUpdate({ showNews: !settings.showNews })}
@@ -1217,7 +1287,7 @@ export function SettingsModal({
       <Section title="Downloads">
         <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
           <p className="text-[12px] font-medium text-slate-200">Save location</p>
-          <p className="mt-0.5 break-all font-mono text-[10px] text-slate-500">{downloadDir || 'Downloads/Brave Desktop'}</p>
+          <p className="mt-0.5 break-all font-mono text-[10px] text-slate-500">{downloadDir || 'Downloads/Vela Browser'}</p>
           <button
             type="button"
             onClick={() => onOpenPath(downloadDir)}
@@ -1229,7 +1299,7 @@ export function SettingsModal({
         <InfoRow
           icon={<Video className="h-3.5 w-3.5" />}
           label="Media extractor"
-          value={appInfo?.ytDlp ? 'yt-dlp bundled' : 'not bundled in this build'}
+          value={appInfo?.ytDlp ? 'installed and verified' : 'not installed — open Media to repair'}
           tone={appInfo?.ytDlp ? 'good' : 'warn'}
         />
         <InfoRow
@@ -1238,9 +1308,16 @@ export function SettingsModal({
           value={appInfo?.ffmpeg ? 'detected on PATH — HD merges enabled' : 'not detected — single-file formats only'}
           tone={appInfo?.ffmpeg ? 'good' : 'muted'}
         />
+        <button
+          type="button"
+          onClick={onOpenMedia}
+          className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/5"
+        >
+          <Video className="h-3.5 w-3.5 text-[#2DD4BF]" /> Open media extraction
+        </button>
         <p className="px-1 text-[10px] leading-relaxed text-slate-600">
-          yt-dlp is downloaded at build time by CI. Install ffmpeg yourself if you want 1080p+ merges; the
-          browser detects it automatically.
+          The engine ships inside the app. If Windows removes it, open Media and press Install media engine.
+          Install ffmpeg yourself for 1080p+ merges; the browser detects it automatically.
         </p>
       </Section>
 
@@ -1272,29 +1349,29 @@ export function SettingsModal({
 
       <Section title="About this build">
         <p className="text-[11px] leading-relaxed text-slate-400">
-          Brave Desktop is an independent, open-source prototype assembled in the DroidPocket repo. It is
-          not affiliated with, endorsed by, or shipped by Brave Software. The UI is original; “Brave” here
-          describes the feature set (Shields, Rewards, VPN panel), not the official browser.
+          Vela Browser is an independent browser built in this repository: Electron + Chromium underneath,
+          its own interface, icon and product defaults. Shields, Rewards and the VPN panel are Vela features
+          — it is not the official Brave browser and carries no Brave branding.
         </p>
         <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
           Windows SmartScreen will warn about an unsigned EXE. Choose <em>More info → Run anyway</em>. The
           portable build stores its profile under your Windows user data folder and keeps downloads in
-          Documents-style Downloads → Brave Desktop.
+          Documents-style Downloads → Vela Browser.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => onOpenExternal('https://github.com/nosenseofthehumor-web/emulator-')}
+            onClick={onOpenMedia}
             className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/5"
           >
-            <ExternalLink className="h-3.5 w-3.5" /> Source repository
+            <Video className="h-3.5 w-3.5 text-[#2DD4BF]" /> Media extraction
           </button>
           <button
             type="button"
-            onClick={() => onOpenExternal('https://github.com/yt-dlp/yt-dlp')}
+            onClick={() => onOpenExternal('https://duckduckgo.com')}
             className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:bg-white/5"
           >
-            <ExternalLink className="h-3.5 w-3.5" /> yt-dlp
+            <ExternalLink className="h-3.5 w-3.5" /> Default search
           </button>
         </div>
       </Section>

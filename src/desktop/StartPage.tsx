@@ -20,7 +20,7 @@ import {
   TOP_SITES,
   vpnRegionById,
   type SearchEngineId,
-} from '../components/android/apps/brave/model';
+} from './model';
 import { isDesktopShell } from './bridge';
 import { relativeTime } from './format';
 import type {
@@ -73,7 +73,7 @@ export function StartPage({
   };
 
   return (
-    <div className="h-full overflow-y-auto bg-[radial-gradient(1200px_600px_at_50%_-10%,rgba(251,84,43,0.18),transparent_60%),linear-gradient(180deg,#0f1115_0%,#0c0e12_100%)]">
+    <div className="h-full overflow-y-auto bg-[radial-gradient(1200px_600px_at_50%_-10%,rgba(45,212,191,0.16),transparent_60%),linear-gradient(180deg,#0f1115_0%,#0c0e12_100%)]">
       <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-6 pb-10 pt-12">
         {!isDesktopShell && (
           <div className="mb-8 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200">
@@ -85,22 +85,22 @@ export function StartPage({
         <div className="flex items-center gap-4">
           <img
             src={iconUrl}
-            alt="Brave Desktop"
+            alt="Vela Browser"
             className="h-14 w-14 rounded-2xl shadow-[0_18px_50px_-18px_rgba(251,84,43,0.8)]"
           />
           <div>
             <h1 className="text-[28px] font-semibold tracking-tight text-white">
-              Brave <span className="text-[#FB542B]">Desktop</span>
+              Vela <span className="text-[#2DD4BF]">Browser</span>
             </h1>
             <p className="mt-0.5 text-sm text-slate-400">
-              Private by default. Shields, downloads, media extraction and a proxy tunnel — in one Windows app.
+              A private browser for Windows — Shields, media downloads, a proxy tunnel and its own identity.
             </p>
           </div>
         </div>
 
         <form onSubmit={submit} className="mt-9">
-          <div className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-[#171a20] px-5 py-4 shadow-[0_20px_60px_-30px_rgba(0,0,0,0.9)] transition focus-within:border-[#FB542B]/60 focus-within:bg-[#1b1f26]">
-            <Search className="h-5 w-5 shrink-0 text-slate-500 group-focus-within:text-[#FB542B]" />
+          <div className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-[#171a20] px-5 py-4 shadow-[0_20px_60px_-30px_rgba(0,0,0,0.9)] transition focus-within:border-[#2DD4BF]/60 focus-within:bg-[#1b1f26]">
+            <Search className="h-5 w-5 shrink-0 text-slate-500 group-focus-within:text-[#2DD4BF]" />
             <input
               autoFocus
               value={query}
@@ -123,7 +123,7 @@ export function StartPage({
             </select>
             <button
               type="submit"
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FB542B] text-white transition hover:bg-[#ff6a45]"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#2DD4BF] text-[#04211f] transition hover:bg-[#5EEAD4]"
               aria-label="Search"
             >
               <ArrowRight className="h-4 w-4" />
@@ -142,7 +142,7 @@ export function StartPage({
             icon={<ShieldCheck className="h-4 w-4" />}
             label="Shields"
             value={`${totalBlocked.toLocaleString()} blocked`}
-            accent="#FB542B"
+            accent="#2DD4BF"
             onClick={() => onOpenPanel('shields')}
           />
           <QuickCard
@@ -238,7 +238,7 @@ export function StartPage({
                     onClick={() => onOpen(entry.url)}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/5"
                   >
-                    <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#FB542B]" />
+                    <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#2DD4BF]" />
                     <span className="min-w-0 flex-1 truncate text-sm text-slate-300">{entry.title}</span>
                   </button>
                 ))}
@@ -253,7 +253,7 @@ export function StartPage({
         {showNews && (
           <section className="mt-9">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Brave Brief</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Vela Brief</h2>
               <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-slate-500">
                 Curated samples · no tracking feed
               </span>
@@ -290,14 +290,14 @@ export function StartPage({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4 text-[11px] text-slate-600">
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5">
-                <Shield className="h-3 w-3 text-[#FB542B]" /> Shields on
+                <Shield className="h-3 w-3 text-[#2DD4BF]" /> Shields on
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="h-3 w-3" /> v{appInfo?.version ?? '0.1.0'}
               </span>
               {appInfo && <span>Electron {appInfo.electron}</span>}
             </div>
-            <span>Unofficial open-source prototype · not affiliated with Brave Software</span>
+            <span>Independent open-source browser · your data stays on this PC</span>
           </div>
         </div>
       </div>

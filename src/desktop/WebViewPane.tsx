@@ -151,14 +151,14 @@ export function WebViewPane({
       <WebView
         ref={webviewRef as never}
         src={initialUrl.current}
-        partition={tab.private ? 'brave-private' : undefined}
+        partition={tab.private ? 'vela-private' : undefined}
         allowpopups="true"
         webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"
         style={{ width: '100%', height: '100%', display: 'flex' }}
       />
       {tab.loading && (
         <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-transparent">
-          <div className="h-full w-1/3 animate-[brave-progress_1.1s_ease-in-out_infinite] bg-[#FB542B]" />
+          <div className="h-full w-1/3 animate-[vela-progress_1.1s_ease-in-out_infinite] bg-[#2DD4BF]" />
         </div>
       )}
       {tab.errorText && !tab.loading && (
@@ -174,7 +174,7 @@ export function WebViewPane({
               <button
                 type="button"
                 onClick={onRetry}
-                className="rounded-lg bg-[#FB542B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#ff6a45]"
+                className="rounded-lg bg-[#2DD4BF] px-4 py-2 text-sm font-semibold text-[#04211f] hover:bg-[#5EEAD4]"
               >
                 Try again
               </button>

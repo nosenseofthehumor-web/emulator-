@@ -5,7 +5,7 @@ import {
   titleForUrl,
   vpnRegionById,
   type SearchEngineId,
-} from '../components/android/apps/brave/model';
+} from './model';
 import { bridge } from './bridge';
 import { uid } from './format';
 import type {
@@ -17,10 +17,11 @@ import type {
   VpnUiState,
 } from './types';
 
-const STORAGE_KEY = 'brave_desktop_v1';
+const STORAGE_KEY = 'vela_desktop_v1';
+const LEGACY_STORAGE_KEY = 'brave_desktop_v1';
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
-  searchEngine: 'brave',
+  searchEngine: 'duckduckgo',
   shieldsEnabled: true,
   httpsUpgrade: true,
   showNews: true,
@@ -34,7 +35,7 @@ const DEFAULT_REWARDS: RewardsState = {
   ads: 0,
   earned: 0,
   activity: [
-    { id: 'seed-1', label: 'Brave Creator payout', amount: -0.25, at: Date.now() - 86_400_000 },
+    { id: 'seed-1', label: 'Creator payout (sample)', amount: -0.25, at: Date.now() - 86_400_000 },
     { id: 'seed-2', label: 'Privacy-preserving ad (sample)', amount: 0.05, at: Date.now() - 3_600_000 },
   ],
 };
@@ -93,7 +94,7 @@ function loadStore(): DesktopStore {
   };
   if (typeof localStorage === 'undefined') return fallback;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<DesktopStore>;
     const tabs = (Array.isArray(parsed.tabs) ? parsed.tabs : [])
@@ -114,8 +115,8 @@ function loadStore(): DesktopStore {
       ? (parsed.activeTabId as string)
       : safeTabs[0].id;
     const settings = { ...DEFAULT_DESKTOP_SETTINGS, ...(parsed.settings || {}), theme: 'dark' as const };
-    if (!['brave', 'google', 'duckduckgo', 'startpage', 'ecosia', 'wikipedia'].includes(settings.searchEngine)) {
-      settings.searchEngine = 'brave';
+    if (!['google', 'duckduckgo', 'startpage', 'ecosia', 'wikipedia'].includes(settings.searchEngine)) {
+      settings.searchEngine = 'duckduckgo';
     }
     const vpn = { ...DEFAULT_VPN, ...(parsed.vpn || {}), status: 'off' as const, connectedAt: null, proxyEnabled: false, proxyError: '' };
     if (!vpnRegionById(vpn.regionId)) vpn.regionId = 'auto';

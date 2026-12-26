@@ -1,17 +1,17 @@
-import type { BraveDesktopApi } from './types';
+import type { VelaApi } from './types';
 
 const noopUnsubscribe = () => () => {};
 
-const browserMock: BraveDesktopApi = {
+const browserMock: VelaApi = {
   platform: 'web',
   info: async () => ({
     version: 'web-preview',
     electron: 'n/a',
     platform: 'web',
-    downloadDir: 'Downloads/Brave Desktop',
+    downloadDir: 'Downloads/Vela Browser',
     ytDlp: false,
     ffmpeg: false,
-    privatePartition: 'brave-private',
+    privatePartition: 'vela-private',
     userData: 'local',
   }),
   openExternal: async (url) => {
@@ -32,13 +32,21 @@ const browserMock: BraveDesktopApi = {
     onUpdate: noopUnsubscribe,
   },
   media: {
-    available: async () => ({ ytDlp: false, ffmpeg: false, downloadDir: 'Downloads/Brave Desktop' }),
+    available: async () => ({
+      ytDlp: false,
+      ffmpeg: false,
+      downloadDir: 'Downloads/Vela Browser',
+      enginePath: '',
+      source: '',
+    }),
+    repair: async () => ({ ok: false, error: 'Media repair requires the desktop build.' }),
+    onRepairProgress: noopUnsubscribe,
     probe: async () => ({
       ok: false,
       options: [],
       ffmpeg: false,
       error:
-        'Media extraction runs inside the Brave Desktop EXE. Download the Windows build to extract YouTube, Vimeo and other video pages.',
+        'Media extraction runs inside the Vela desktop app. Download the Windows build to extract YouTube, Vimeo and other video pages.',
     }),
     download: async () => ({ ok: false, error: 'Media extraction requires the desktop build.' }),
     cancel: async () => false,
@@ -55,13 +63,13 @@ const browserMock: BraveDesktopApi = {
   onOpenUrl: noopUnsubscribe,
 };
 
-export const isDesktopShell = typeof window !== 'undefined' && Boolean(window.braveDesktop);
+export const isDesktopShell = typeof window !== 'undefined' && Boolean(window.vela);
 
-export const bridge: BraveDesktopApi =
-  typeof window !== 'undefined' && window.braveDesktop ? window.braveDesktop : browserMock;
+export const bridge: VelaApi =
+  typeof window !== 'undefined' && window.vela ? window.vela : browserMock;
 
 declare global {
   interface Window {
-    braveDesktop?: BraveDesktopApi;
+    vela?: VelaApi;
   }
 }

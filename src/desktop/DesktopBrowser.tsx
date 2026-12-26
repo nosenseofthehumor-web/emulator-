@@ -20,7 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { searchEngineById, titleForUrl } from '../components/android/apps/brave/model';
+import { searchEngineById, titleForUrl } from './model';
 import { bridge, isDesktopShell } from './bridge';
 import { hostLabel, isYoutubeUrl, isVimeoUrl } from './format';
 import {
@@ -98,7 +98,7 @@ export function DesktopBrowser() {
   }, [toast]);
 
   useEffect(() => {
-    document.title = activeTab?.title ? `${activeTab.title} — Brave Desktop` : 'Brave Desktop';
+    document.title = activeTab?.title ? `${activeTab.title} — Vela Browser` : 'Vela Browser';
   }, [activeTab?.title]);
 
   useEffect(() => {
@@ -132,7 +132,7 @@ export function DesktopBrowser() {
         return [job, ...next].slice(0, 20);
       });
       if (job.status === 'completed') {
-        notify(`Saved “${job.title}” to the Brave Desktop downloads folder`);
+        notify(`Saved “${job.title}” to the Vela Browser downloads folder`);
       } else if (job.status === 'failed') {
         notify(job.error || 'Media extraction failed', 'warn');
       }
@@ -166,7 +166,7 @@ export function DesktopBrowser() {
   const handleInternal = useCallback(
     (raw: string) => {
       const page = raw
-        .replace(/^brave:\/\//i, '')
+        .replace(/^vela:\/\//i, '')
         .replace(/^\/+|\/+$/g, '')
         .split(/[/?#]/)[0]
         .toLowerCase();
@@ -204,7 +204,7 @@ export function DesktopBrowser() {
     (raw: string) => {
       const input = raw.trim();
       if (!input) return;
-      if (input.startsWith('brave://')) {
+      if (input.startsWith('vela://')) {
         handleInternal(input);
         return;
       }
@@ -612,7 +612,7 @@ export function DesktopBrowser() {
         <form onSubmit={submitAddress} className="relative mx-auto min-w-0 flex-1 max-w-3xl px-1">
           <div
             className={`flex h-8 items-center gap-1.5 rounded-xl border bg-[#0c0f13] px-2 transition ${
-              addressFocused ? 'border-[#FB542B]/50 bg-[#0e1217]' : 'border-white/[0.07] hover:border-white/15'
+              addressFocused ? 'border-[#2DD4BF]/50 bg-[#0e1217]' : 'border-white/[0.07] hover:border-white/15'
             }`}
           >
             {settings.showShieldBadge ? (
@@ -623,7 +623,7 @@ export function DesktopBrowser() {
                   !settings.shieldsEnabled || siteDisabled
                     ? 'text-slate-500'
                     : (activeTab?.blocked ?? 0) > 0
-                      ? 'text-[#FB542B]'
+                      ? 'text-[#2DD4BF]'
                       : 'text-slate-400'
                 }`}
                 title={`Shields${activeHost ? ` · ${activeHost}` : ''}`}
@@ -675,11 +675,11 @@ export function DesktopBrowser() {
                 type="button"
                 onClick={() => controller.toggleBookmark(activeTab.url, activeTab.title)}
                 className={`shrink-0 rounded-md p-1 transition hover:bg-white/10 ${
-                  isBookmarked ? 'text-[#FB542B]' : 'text-slate-500'
+                  isBookmarked ? 'text-[#2DD4BF]' : 'text-slate-500'
                 }`}
                 title={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
               >
-                <Star className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-[#FB542B]' : ''}`} />
+                <Star className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-[#2DD4BF]' : ''}`} />
               </button>
             )}
           </div>
@@ -695,7 +695,7 @@ export function DesktopBrowser() {
                   }}
                   className="flex w-full items-center gap-2 border-b border-white/[0.06] px-3 py-2 text-left text-[12px] text-slate-300 hover:bg-white/[0.06]"
                 >
-                  <Search className="h-3.5 w-3.5 text-[#FB542B]" />
+                  <Search className="h-3.5 w-3.5 text-[#2DD4BF]" />
                   <span className="min-w-0 flex-1 truncate">
                     Search {engine.label} for <span className="font-medium text-white">{addressDraft.trim()}</span>
                   </span>
@@ -729,7 +729,7 @@ export function DesktopBrowser() {
           onClick={openMediaPanel}
           className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] transition hover:bg-white/[0.07] ${
             activeTab?.url && (isYoutubeUrl(activeTab.url) || isVimeoUrl(activeTab.url))
-              ? 'text-[#FB542B]'
+              ? 'text-[#2DD4BF]'
               : 'text-slate-400 hover:text-slate-100'
           }`}
           title="Extract video or audio"
@@ -746,7 +746,7 @@ export function DesktopBrowser() {
         >
           <Download className="h-4 w-4" />
           {activeDownloads > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#FB542B] px-1 text-[9px] font-bold text-white">
+            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2DD4BF] px-1 text-[9px] font-bold text-[#04211f]">
               {activeDownloads}
             </span>
           )}
@@ -756,7 +756,7 @@ export function DesktopBrowser() {
           type="button"
           onClick={() => setPanel(panel === 'rewards' ? null : 'rewards')}
           className="hidden h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] text-slate-400 transition hover:bg-white/[0.07] hover:text-slate-100 sm:flex"
-          title="Brave Rewards"
+          title="Vela Rewards"
         >
           <Gift className="h-4 w-4 text-amber-400" />
           <span className="font-mono text-[10px]">{rewards.bat.toFixed(2)}</span>
@@ -910,6 +910,10 @@ export function DesktopBrowser() {
               setMediaJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
               setPanel('media');
             }}
+            onAvailabilityChanged={(next) => {
+              setMediaAvailability(next);
+              void bridge.info().then(setAppInfo).catch(() => {});
+            }}
             onOpenDownloads={() => setPanel('downloads')}
             onToast={(message) => notify(message)}
             onClose={() => setPanel(null)}
@@ -950,6 +954,7 @@ export function DesktopBrowser() {
             onOpenExternal={(url) => {
               void bridge.openExternal(url);
             }}
+            onOpenMedia={openMediaPanel}
             onClose={() => setPanel(null)}
           />
         )}
@@ -977,7 +982,7 @@ export function DesktopBrowser() {
       {/* Status bar --------------------------------------------------------- */}
       <div className="flex h-6 shrink-0 items-center gap-4 border-t border-white/[0.06] bg-[#0b0d11] px-3 text-[10px] text-slate-600">
         <span className="flex items-center gap-1.5">
-          <ShieldCheck className="h-3 w-3 text-[#FB542B]" />
+          <ShieldCheck className="h-3 w-3 text-[#2DD4BF]" />
           {settings.shieldsEnabled ? `${(activeTab?.blocked ?? 0).toLocaleString()} blocked here` : 'Shields off'}
           <span className="text-slate-700">·</span>
           <span>{totalBlocked.toLocaleString()} total</span>

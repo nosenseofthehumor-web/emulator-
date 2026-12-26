@@ -1,10 +1,10 @@
-# Brave Desktop (Windows EXE)
+# Vela Browser (Windows)
 
-A standalone Windows browser: Electron + Chromium underneath, an original Brave-inspired UI on
-top. No Android, no emulator, no web preview — a real portable `.exe`.
+Vela is its own browser: Electron + Chromium underneath, a Vela interface, Vela icon and Vela
+defaults. It is **not** Brave, not a Brave rebrand, and no Brave branding ships in the app.
 
-**Download:** [BraveDesktop-0.1.0-portable.exe](https://github.com/nosenseofthehumor-web/emulator-/releases/download/desktop-v0.1.0/BraveDesktop-0.1.0-portable.exe)
-([release page](https://github.com/nosenseofthehumor-web/emulator-/releases/tag/desktop-v0.1.0))
+The portable Windows EXE is delivered directly in this workspace (see the session message), not
+through a release page.
 
 ## What it does
 
@@ -12,64 +12,73 @@ top. No Android, no emulator, no web preview — a real portable `.exe`.
 | --- | --- |
 | Tabs | Real Chromium guests via Electron `<webview>`; normal and private (in-memory partition), favicons, back/forward/reload, middle-click close, keyboard shortcuts. |
 | Shields | Curated third-party tracker list enforced in `session.webRequest`; per-page blocked counter + host list, per-site off switch, HTTPS upgrades. |
-| Downloads | Chromium download manager with progress/pause/cancel/reveal, saved to `Downloads\Brave Desktop`. |
-| Media | Bundled `yt-dlp.exe` probes YouTube/Vimeo/~1,800 sites; single-file MP4 or M4A; merged HD formats appear when `ffmpeg` is on `PATH`. |
-| VPN / proxy | Region + tunnel UI (prototype), plus **real** Chromium proxy routing to a user-supplied SOCKS5/HTTP proxy. |
-| Rewards | Local sample BAT ledger; no real transfers. |
+| Downloads | Chromium download manager with progress/pause/cancel/reveal, saved to `Downloads\Vela Browser`. |
+| Media | Bundled media engine (`yt-dlp`): single-file MP4 or M4A; merged HD formats appear when `ffmpeg` is on `PATH`. The engine ships twice (`yt-dlp.exe` + renamed `media-engine.bin`) and self-repairs. |
+| VPN / proxy | Region + tunnel UI, plus **real** Chromium proxy routing to a user-supplied SOCKS5/HTTP proxy. |
+| Rewards | Local sample ledger; no real transfers. |
 | Data | History, bookmarks, settings and session state in `localStorage`; nothing leaves the machine. |
+
+## Media engine: why it can be "missing" and how Vela fixes it
+
+Windows Defender and some endpoint tools quarantine `yt-dlp.exe` inside portable Electron bundles.
+Vela therefore:
+
+1. Ships the engine twice — `resources/yt-dlp.exe` (fast path) and `resources/media-engine.bin`
+   (a renamed protected copy).
+2. Verifies a candidate by actually running `--version`.
+3. If the `.exe` is gone, copies `media-engine.bin` to
+   `%APPDATA%\Vela Browser\bin\media-engine.exe` and runs it from there.
+4. If both copies are gone, the **Media → Install media engine** button downloads the official
+   binary once, verifies it, and installs it into the same user-data folder.
+
+The error message now points at the Repair/Install button instead of telling you to reinstall or
+hunt for a CI artifact.
 
 ## Architecture
 
 ```
 desktop/
-  main.js        Electron main: app:// protocol, windows, shields, downloads, yt-dlp, proxy, IPC
-  preload.js     contextBridge API (window.braveDesktop)
+  main.js        Electron main: app:// protocol, windows, shields, downloads, media engine, proxy, IPC
+  preload.js     contextBridge API (window.vela)
   app/           Vite build output of the renderer (generated; ignored by git)
   assets/        icon.png + icon.ico
-  bin/           yt-dlp.exe at build time (ignored by git)
+  bin/           yt-dlp.exe + media-engine.bin at build time (ignored by git)
 src/desktop/
   DesktopBrowser.tsx   tab strip, toolbar, address bar, panels wiring, shortcuts
   WebViewPane.tsx      one Chromium guest per tab + navigation events
-  StartPage.tsx        new-tab page (search, top sites, stats, Brave Brief)
-  Panels.tsx           Shields, menu, downloads, media, VPN, rewards, history, bookmarks, settings
+  StartPage.tsx        new-tab page (search, top sites, stats, Vela Brief)
+  Panels.tsx           Shields, menu, downloads, media + repair, VPN, rewards, history, bookmarks, settings
+  model.ts             Vela's own engines, regions, top sites and brief cards
   useDesktopState.ts   persisted tabs/settings/bookmarks/history/rewards/VPN UI
-  bridge.ts            typed window.braveDesktop wrapper + browser mock for web builds
+  bridge.ts            typed window.vela wrapper + browser mock for web builds
 desktop.html           renderer entry (loaded through the privileged app:// origin)
 vite.desktop.config.ts self-contained renderer build -> desktop/app
-.github/workflows/brave-desktop.yml   Windows CI: build, smoke-test, package, release
+.github/workflows/vela-windows.yml   Windows build: renderer, Electron package, smoke tests, artifact transfer
 ```
 
-The renderer is served from a privileged `app://brave/desktop.html` scheme rather than `file://`
-so ES modules, CSP and the preload bridge behave like a normal secure origin. `will-attach-webview`
+The renderer is served from a privileged `app://vela/desktop.html` scheme rather than `file://` so
+ES modules, CSP and the preload bridge behave like a normal secure origin. `will-attach-webview`
 strips Node from every guest and forces the private partition for private tabs.
 
-## Build locally
+## Build
 
 ```powershell
 npm install
 npm run build:desktop        # emits desktop/app
 cd desktop
 npm install                  # Electron + electron-builder
-# yt-dlp.exe is optional for UI work; place it in desktop/bin/ to enable media extraction
+# put yt-dlp.exe in desktop/bin/ and copy it to media-engine.bin to enable media extraction
 npx electron .               # run from source
-npx electron . --smoke       # headless renderer smoke test (exit code 0/1)
+npx electron . --smoke       # headless smoke test (exit code 0/1)
 npx electron-builder --win portable --publish never
 ```
 
-Output: `desktop/dist/BraveDesktop-<version>-portable.exe`.
-
-## CI release
-
-`Brave Desktop (Windows EXE)` runs on `windows-latest` when desktop files change (or manually on
-the default branch). It installs deps, builds the renderer, downloads the latest `yt-dlp.exe`,
-smoke-tests **both** the source app and the packaged portable EXE (renderer mount, preload bridge,
-bundled yt-dlp), then publishes/replaces the `desktop-v<version>` release asset.
+Output: `desktop/dist/VelaBrowser-<version>-portable.exe`.
 
 ## Known limits
 
-- Unsigned build: Windows SmartScreen warns. Choose *More info → Run again*.
-- Shields are a curated list, not the full Brave engine; some sites may need the per-site toggle.
-- The VPN region list is UI-only; only the proxy field changes real routing.
-- Media downloads are subject to site terms and to yt-dlp extractor updates.
+- Unsigned build: Windows SmartScreen warns. Choose *More info → Run anyway*.
+- Shields are a curated list, not a full ad-block engine; some sites may need the per-site toggle.
+- VPN region list is UI-only; only the proxy field changes real routing.
+- Media downloads are subject to site terms and to media-engine updates.
 - x64 only. No auto-update yet.
-- Independent prototype, not affiliated with Brave Software.

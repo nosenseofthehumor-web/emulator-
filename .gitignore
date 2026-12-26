@@ -14,3 +14,6 @@ __pycache__/
 desktop/app/
 desktop/node_modules/
 desktop/bin/yt-dlp.exe
+
+# Vela build inputs
+desktop/bin/*.bin

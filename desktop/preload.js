@@ -15,7 +15,7 @@ function subscribe(channel, callback) {
   return () => ipcRenderer.removeListener(channel, handler);
 }
 
-contextBridge.exposeInMainWorld('braveDesktop', {
+contextBridge.exposeInMainWorld('vela', {
   platform: process.platform,
 
   info: () => ipcRenderer.invoke('app:info'),
@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('braveDesktop', {
 
   media: {
     available: () => ipcRenderer.invoke('media:available'),
+    repair: () => ipcRenderer.invoke('media:repair'),
+    onRepairProgress: (callback) => subscribe('media:repair-progress', callback),
     probe: (url) => ipcRenderer.invoke('media:probe', url),
     download: (payload) => ipcRenderer.invoke('media:download', payload),
     cancel: (id) => ipcRenderer.invoke('media:cancel', id),

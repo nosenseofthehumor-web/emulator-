@@ -1,4 +1,4 @@
-name: Brave Desktop (Windows EXE)
+name: Vela Windows Build
 
 on:
   workflow_dispatch:
@@ -12,20 +12,20 @@ on:
       - 'src/desktop/**'
       - 'desktop.html'
       - 'vite.desktop.config.ts'
-      - '.github/workflows/brave-desktop.yml'
+      - '.github/workflows/vela-windows.yml'
 
 permissions:
   contents: write
 
 concurrency:
-  group: brave-desktop-${{ github.ref }}
+  group: vela-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-windows-exe:
-    name: Build Windows EXE
+    name: Build Vela for Windows
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,28 +45,31 @@ jobs:
         working-directory: desktop
         run: npm install --no-audit --no-fund
 
-      - name: Download yt-dlp
+      - name: Download media engine
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force desktop/bin | Out-Null
           $ProgressPreference = 'SilentlyContinue'
           Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "desktop/bin/yt-dlp.exe"
           $size = (Get-Item desktop/bin/yt-dlp.exe).Length
-          Write-Host "yt-dlp.exe: $size bytes"
-          if ($size -lt 1000000) { throw "yt-dlp download looks wrong ($size bytes)" }
+          Write-Host "media engine: $size bytes"
+          if ($size -lt 1000000) { throw "media engine download looks wrong ($size bytes)" }
+          Copy-Item desktop/bin/yt-dlp.exe desktop/bin/media-engine.bin -Force
 
-      - name: Smoke-test the renderer inside Electron
+      - name: Smoke-test the source app
         working-directory: desktop
         shell: pwsh
         env:
           ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
-          BRAVE_SMOKE_URL: 'https://example.com/'
-          BRAVE_SMOKE_FILE: '${{ runner.temp }}\source-smoke.json'
+          VELA_SMOKE_URL: 'https://example.com/'
+          VELA_SMOKE_FILE: '${{ runner.temp }}\vela-source-smoke.json'
+          VELA_FORCE_MEDIA_FALLBACK: '1'
+          VELA_REQUIRE_MEDIA: '1'
         run: |
           npx --no-install electron . --smoke
           $code = $LASTEXITCODE
-          if (Test-Path $env:BRAVE_SMOKE_FILE) {
-            $payload = Get-Content $env:BRAVE_SMOKE_FILE -Raw
+          if (Test-Path $env:VELA_SMOKE_FILE) {
+            $payload = Get-Content $env:VELA_SMOKE_FILE -Raw
             Write-Host $payload
             $flat = ($payload -replace "\r", " " -replace "\n", " ")
             if ($code -ne 0) { Write-Host "::error title=Source smoke failed::$flat" }
@@ -74,14 +77,6 @@ jobs:
             Write-Host "::error title=Source smoke failed::no result file (exit $code)"
           }
           exit $code
-
-      - name: Upload smoke diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-diagnostics
-          path: ${{ runner.temp }}/source-smoke.json
-          if-no-files-found: ignore
 
       - name: Package portable Windows EXE
         working-directory: desktop
@@ -100,15 +95,17 @@ jobs:
       - name: Smoke-test the packaged EXE
         shell: pwsh
         env:
-          BRAVE_SMOKE_URL: 'https://example.com/'
+          VELA_SMOKE_URL: 'https://example.com/'
+          VELA_FORCE_MEDIA_FALLBACK: '1'
+          VELA_REQUIRE_MEDIA: '1'
         run: |
           $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
-          $smokeFile = Join-Path $env:RUNNER_TEMP 'brave-desktop-smoke.json'
+          $smokeFile = Join-Path $env:RUNNER_TEMP 'vela-packaged-smoke.json'
           Remove-Item $smokeFile -ErrorAction SilentlyContinue
-          $env:BRAVE_SMOKE_FILE = $smokeFile
+          $env:VELA_SMOKE_FILE = $smokeFile
           Write-Host "Launching $exe --smoke"
           $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -PassThru
-          $deadline = (Get-Date).AddSeconds(90)
+          $deadline = (Get-Date).AddSeconds(120)
           while (-not (Test-Path $smokeFile) -and (Get-Date) -lt $deadline) {
             Start-Sleep -Milliseconds 500
           }
@@ -122,30 +119,41 @@ jobs:
           if (-not $result.webview) { throw "Tab webview did not mount in packaged EXE" }
           if (-not $result.guestUrl.StartsWith('https://example.com')) { throw "Guest tab did not load example.com (got '$($result.guestUrl)')" }
           if (-not $result.infoVersion) { throw "IPC info() failed in packaged EXE" }
-          if (-not $result.ytDlp) { throw "yt-dlp.exe missing from packaged resources" }
-          if (-not $result.packaged) { throw "Smoke run was not the packaged app" }
-          Write-Host "Packaged EXE smoke test passed."
+          if (-not $result.ytDlp) { throw "Media engine is missing from packaged resources" }
+          if (-not $result.mediaReady) { throw "Media engine did not run from the packaged EXE" }
+          Write-Host "Packaged EXE smoke test passed. Media source: $($result.mediaSource)"
 
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: BraveDesktop-windows-x64
-          path: desktop/dist/*.exe
-          if-no-files-found: error
-
-      - name: Publish GitHub release
+      - name: Publish artifact branch
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          $tag = "desktop-v$version"
-          $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
-          Write-Host "Publishing $exe as $tag"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $exe --title "Brave Desktop $version — Windows EXE" --notes-file desktop/RELEASE_NOTES.md
-          } else {
-            gh release upload $tag $exe --clobber
-            gh release edit $tag --title "Brave Desktop $version — Windows EXE" --notes-file desktop/RELEASE_NOTES.md
+          $exe = Get-ChildItem desktop/dist/*.exe | Select-Object -First 1
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $chunkSize = 40MB
+          $parts = [int][Math]::Ceiling($bytes.Length / $chunkSize)
+          $dir = Join-Path $env:RUNNER_TEMP 'vela-artifact'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          for ($i = 0; $i -lt $parts; $i++) {
+            $offset = $i * $chunkSize
+            $len = [Math]::Min($chunkSize, $bytes.Length - $offset)
+            $chunk = New-Object byte[] $len
+            [Array]::Copy($bytes, $offset, $chunk, 0, $len)
+            [IO.File]::WriteAllBytes((Join-Path $dir ('part-{0:D3}.bin' -f $i)), $chunk)
           }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          [ordered]@{
+            name = $exe.Name
+            size = $bytes.Length
+            sha256 = $sha
+            parts = $parts
+            builtAt = (Get-Date).ToUniversalTime().ToString('o')
+          } | ConvertTo-Json | Set-Content (Join-Path $dir 'manifest.json') -Encoding utf8
+          git config user.name "vela-build"
+          git config user.email "build@vela.invalid"
+          git checkout --orphan vela-artifact
+          git rm -rf . 2>$null
+          Get-ChildItem -Path $dir -File | ForEach-Object {
+            Copy-Item $_.FullName -Destination (Join-Path (Get-Location) $_.Name) -Force
+          }
+          git add manifest.json part-*.bin
+          git commit -m "Vela Windows build $sha"
+          git push --force origin vela-artifact

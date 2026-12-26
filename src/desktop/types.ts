@@ -9,6 +9,8 @@ export interface AppInfo {
   platform: string;
   downloadDir: string;
   ytDlp: boolean;
+  mediaEnginePath?: string;
+  mediaEngineSource?: string;
   ffmpeg: boolean;
   privatePartition: string;
   userData: string;
@@ -69,9 +71,24 @@ export interface MediaAvailability {
   ytDlp: boolean;
   ffmpeg: boolean;
   downloadDir: string;
+  enginePath?: string;
+  source?: string;
 }
 
-export interface BraveDesktopApi {
+export interface MediaRepairResult {
+  ok: boolean;
+  path?: string;
+  source?: string;
+  error?: string;
+}
+
+export interface MediaRepairProgress {
+  stage: 'checking' | 'extracting' | 'downloading' | 'verifying' | 'ready' | 'failed';
+  percent: number;
+  message: string;
+}
+
+export interface VelaApi {
   platform: string;
   info: () => Promise<AppInfo>;
   openExternal: (url: string) => Promise<boolean>;
@@ -94,6 +111,8 @@ export interface BraveDesktopApi {
   };
   media: {
     available: () => Promise<MediaAvailability>;
+    repair: () => Promise<MediaRepairResult>;
+    onRepairProgress: (callback: (progress: MediaRepairProgress) => void) => () => void;
     probe: (url: string) => Promise<MediaProbeResult>;
     download: (payload: {
       url: string;
@@ -149,7 +168,7 @@ export interface HistoryEntry {
 }
 
 export interface DesktopSettings {
-  searchEngine: 'brave' | 'google' | 'duckduckgo' | 'startpage' | 'ecosia' | 'wikipedia';
+  searchEngine: 'duckduckgo' | 'google' | 'startpage' | 'ecosia' | 'wikipedia';
   shieldsEnabled: boolean;
   httpsUpgrade: boolean;
   showNews: boolean;

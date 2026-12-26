@@ -51,7 +51,7 @@ webview {
   background-clip: content-box;
 }
 
-@keyframes brave-progress {
+@keyframes vela-progress {
   0% {
     transform: translateX(-100%);
   }

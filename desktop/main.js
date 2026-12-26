@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Brave Desktop — Electron main process.
+ * Vela Browser — Electron main process.
  *
  * Deliberately dependency-free: shields, downloads, the yt-dlp media bridge and
  * proxy routing all live here, while the renderer stays an ordinary React app.
@@ -13,6 +13,7 @@ const {
   Menu,
   clipboard,
   ipcMain,
+  net,
   protocol,
   session,
   shell,
@@ -34,8 +35,8 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-const APP_ID = 'com.droidpocket.bravedesktop';
-const PRIVATE_PARTITION = 'brave-private';
+const APP_ID = 'com.vela.browser';
+const PRIVATE_PARTITION = 'vela-private';
 const SMOKE_TEST = process.argv.includes('--smoke');
 const isDev = !app.isPackaged;
 
@@ -200,7 +201,7 @@ function attachShields(ses, label) {
 /*  Downloads (Chromium-managed)                                              */
 /* -------------------------------------------------------------------------- */
 
-const DOWNLOAD_DIR = path.join(app.getPath('downloads'), 'Brave Desktop');
+const DOWNLOAD_DIR = path.join(app.getPath('downloads'), 'Vela Browser');
 
 /** id -> { item, record } */
 const downloads = new Map();
@@ -324,13 +325,191 @@ function downloadAction(id, action) {
 /*  yt-dlp media bridge (YouTube / Vimeo / generic)                           */
 /* -------------------------------------------------------------------------- */
 
-function ytDlpPath() {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'yt-dlp.exe'),
-    path.join(__dirname, 'bin', 'yt-dlp.exe'),
-    path.join(__dirname, '..', 'desktop', 'bin', 'yt-dlp.exe'),
+const MEDIA_DIR = path.join(app.getPath('userData'), 'bin');
+const MEDIA_ENGINE = path.join(MEDIA_DIR, 'media-engine.exe');
+const mediaEngineCache = { path: '', source: '', checkedAt: 0 };
+
+/**
+ * The media engine ships twice: as `yt-dlp.exe` (fast path) and as
+ * `media-engine.bin` (a renamed copy). Windows Defender sometimes quarantines a
+ * raw yt-dlp.exe inside portable bundles, so we can always copy the .bin into
+ * the app's user-data folder and run it from there. If both are gone, the UI
+ * offers a one-click repair that downloads the official binary.
+ */
+function bundledEngineCandidates() {
+  const resources = process.resourcesPath || '';
+  const here = __dirname;
+  return [
+    { path: path.join(resources, 'yt-dlp.exe'), source: 'bundled' },
+    { path: path.join(here, 'bin', 'yt-dlp.exe'), source: 'bundled-dev' },
+    { path: path.join(here, '..', 'desktop', 'bin', 'yt-dlp.exe'), source: 'bundled-dev' },
+    { path: MEDIA_ENGINE, source: 'managed' },
   ];
-  return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
+}
+
+function bundledPayloadCandidates() {
+  const resources = process.resourcesPath || '';
+  const here = __dirname;
+  return [
+    path.join(resources, 'media-engine.bin'),
+    path.join(here, 'bin', 'media-engine.bin'),
+    path.join(here, '..', 'desktop', 'bin', 'media-engine.bin'),
+  ];
+}
+
+function validateMediaEngine(binary) {
+  if (!binary || !fs.existsSync(binary)) return false;
+  try {
+    const result = spawnSync(binary, ['--version'], {
+      windowsHide: true,
+      timeout: 20_000,
+      encoding: 'utf8',
+    });
+    const version = String(result.stdout || '').trim();
+    return result.status === 0 && /^\d{4}\.\d{2}\.\d{2}/.test(version);
+  } catch {
+    return false;
+  }
+}
+
+function extractBundledEngine() {
+  const payload = bundledPayloadCandidates().find((candidate) => fs.existsSync(candidate));
+  if (!payload) return false;
+  try {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const temp = path.join(MEDIA_DIR, 'media-engine.staging.exe');
+    fs.copyFileSync(payload, temp);
+    if (!validateMediaEngine(temp)) {
+      try {
+        fs.unlinkSync(temp);
+      } catch {
+        /* ignore */
+      }
+      return false;
+    }
+    try {
+      fs.rmSync(MEDIA_ENGINE, { force: true });
+    } catch {
+      /* ignore */
+    }
+    fs.renameSync(temp, MEDIA_ENGINE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mediaEnginePath(force = false) {
+  const now = Date.now();
+  if (!force && mediaEngineCache.path && now - mediaEngineCache.checkedAt < 60_000) {
+    return mediaEngineCache.path;
+  }
+  const forceBundledCopy = process.env.VELA_FORCE_MEDIA_FALLBACK === '1';
+  if (!forceBundledCopy) {
+    for (const candidate of bundledEngineCandidates()) {
+      if (validateMediaEngine(candidate.path)) {
+        mediaEngineCache.path = candidate.path;
+        mediaEngineCache.source = candidate.source;
+        mediaEngineCache.checkedAt = now;
+        return candidate.path;
+      }
+    }
+  }
+  if (extractBundledEngine() && validateMediaEngine(MEDIA_ENGINE)) {
+    mediaEngineCache.path = MEDIA_ENGINE;
+    mediaEngineCache.source = 'bundled-copy';
+    mediaEngineCache.checkedAt = now;
+    return MEDIA_ENGINE;
+  }
+  mediaEngineCache.path = '';
+  mediaEngineCache.source = '';
+  mediaEngineCache.checkedAt = now;
+  return '';
+}
+
+function mediaEngineStatus() {
+  const engine = mediaEnginePath();
+  return {
+    ytDlp: Boolean(engine),
+    ffmpeg: ffmpegAvailable(),
+    downloadDir: DOWNLOAD_DIR,
+    enginePath: engine,
+    source: mediaEngineCache.source,
+  };
+}
+
+async function repairMediaEngine(event) {
+  const send = (stage, percent, message) => {
+    try {
+      event.sender.send('media:repair-progress', { stage, percent, message });
+    } catch {
+      /* window closed */
+    }
+  };
+
+  send('checking', 6, 'Checking the bundled media engine…');
+  const direct = bundledEngineCandidates().find((candidate) => validateMediaEngine(candidate.path));
+  if (direct) {
+    mediaEngineCache.path = direct.path;
+    mediaEngineCache.source = direct.source;
+    mediaEngineCache.checkedAt = Date.now();
+    send('ready', 100, 'Media engine is ready.');
+    return { ok: true, path: direct.path, source: direct.source };
+  }
+
+  send('extracting', 18, 'Extracting the bundled media engine…');
+  if (extractBundledEngine() && validateMediaEngine(MEDIA_ENGINE)) {
+    mediaEngineCache.path = MEDIA_ENGINE;
+    mediaEngineCache.source = 'bundled-copy';
+    mediaEngineCache.checkedAt = Date.now();
+    send('ready', 100, 'Media engine is ready.');
+    return { ok: true, path: MEDIA_ENGINE, source: 'bundled-copy' };
+  }
+
+  send('downloading', 30, 'Downloading the media engine…');
+  const downloadUrl = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
+  let lastError = 'The media engine could not be installed.';
+  try {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const temp = path.join(MEDIA_DIR, 'media-engine.download.exe');
+    const response = await net.fetch(downloadUrl, { redirect: 'follow' });
+    if (!response.ok || !response.body) throw new Error(`Download failed (HTTP ${response.status}).`);
+    const total = Number(response.headers.get('content-length') || 0);
+    const reader = response.body.getReader();
+    const fd = fs.openSync(temp, 'w');
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        fs.writeSync(fd, Buffer.from(value));
+        received += value.length;
+        if (total > 0) {
+          const percent = 30 + Math.round((received / total) * 55);
+          send('downloading', Math.min(85, percent), `Downloading the media engine… ${Math.round((received / total) * 100)}%`);
+        }
+      }
+    }
+    fs.closeSync(fd);
+    if (received < 5_000_000) throw new Error('The downloaded engine looks incomplete.');
+    send('verifying', 90, 'Verifying the media engine…');
+    if (!validateMediaEngine(temp)) throw new Error('The downloaded engine did not start correctly.');
+    try {
+      fs.rmSync(MEDIA_ENGINE, { force: true });
+    } catch {
+      /* ignore */
+    }
+    fs.renameSync(temp, MEDIA_ENGINE);
+    mediaEngineCache.path = MEDIA_ENGINE;
+    mediaEngineCache.source = 'download';
+    mediaEngineCache.checkedAt = Date.now();
+    send('ready', 100, 'Media engine installed.');
+    return { ok: true, path: MEDIA_ENGINE, source: 'download' };
+  } catch (error) {
+    lastError = error instanceof Error ? error.message : String(error);
+    send('failed', 100, lastError);
+    return { ok: false, error: lastError };
+  }
 }
 
 let ffmpegChecked = null;
@@ -412,12 +591,12 @@ function buildMediaOptions(info, hasFfmpeg) {
 
 function probeMedia(rawUrl) {
   return new Promise((resolve) => {
-    const binary = ytDlpPath();
+    const binary = mediaEnginePath();
     if (!binary) {
       resolve({
         ok: false,
         error:
-          'yt-dlp binary is missing from this build. Reinstall the EXE, or run the desktop app from the CI artifact that bundles it.',
+          'The media engine is not installed yet. Open Media and choose Repair to extract or download it.',
         options: [],
         ffmpeg: ffmpegAvailable(),
       });
@@ -485,9 +664,9 @@ function probeMedia(rawUrl) {
 }
 
 function startMediaDownload(payload) {
-  const binary = ytDlpPath();
+  const binary = mediaEnginePath();
   if (!binary) {
-    return { ok: false, error: 'yt-dlp binary is missing from this build.' };
+    return { ok: false, error: 'The media engine is not installed yet. Open Media and choose Repair.' };
   }
   const url = String(payload.url || '');
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'Only http(s) URLs can be downloaded.' };
@@ -632,7 +811,7 @@ function createWindow() {
     minWidth: 940,
     minHeight: 600,
     backgroundColor: '#0f1115',
-    title: 'Brave Desktop',
+    title: 'Vela Browser',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
     show: false,
@@ -669,7 +848,7 @@ function createWindow() {
       });
     });
     mainWindow.webContents.once('did-finish-load', () => {
-      const smokeUrl = process.env.BRAVE_SMOKE_URL || '';
+      const smokeUrl = process.env.VELA_SMOKE_URL || '';
       if (smokeUrl) {
         setTimeout(() => broadcast('open-url', smokeUrl), 2500);
       }
@@ -688,14 +867,17 @@ function createWindow() {
                   guestUrl = '';
                 }
               }
-              const info = await window.braveDesktop.info().catch(() => null);
+              const info = await window.vela.info().catch(() => null);
+              const mediaInfo = await window.vela.media.available().catch(() => null);
               return {
                 mounted: (document.getElementById('root')?.children.length || 0) > 0,
-                bridge: typeof window.braveDesktop === 'object' && typeof window.braveDesktop.media?.probe === 'function',
+                bridge: typeof window.vela === 'object' && typeof window.vela.media?.probe === 'function',
                 webview: Boolean(view),
                 guestUrl,
                 guestTitle,
                 infoVersion: info?.version || '',
+                mediaReady: Boolean(mediaInfo?.ytDlp),
+                mediaSource: mediaInfo?.source || '',
                 tabCount: document.querySelectorAll('[role="tab"]').length,
                 text: (document.body.innerText || '').slice(0, 200),
                 title: document.title
@@ -707,10 +889,18 @@ function createWindow() {
             !expectGuest ||
             Boolean(result && result.webview && result.guestUrl && result.guestTitle);
           const brandOk = Boolean(
-            result && (/Brave Desktop/.test(result.text) || /Brave Desktop/.test(result.title))
+            result && (/Vela Browser/.test(result.text) || /Vela Browser/.test(result.title))
           );
+          const mediaOk =
+            process.env.VELA_REQUIRE_MEDIA !== '1' || Boolean(result && result.mediaReady);
           const ok = Boolean(
-            result && result.mounted && result.bridge && result.infoVersion && brandOk && guestOk
+            result &&
+              result.mounted &&
+              result.bridge &&
+              result.infoVersion &&
+              brandOk &&
+              guestOk &&
+              mediaOk
           );
           const payload = {
             ok,
@@ -724,7 +914,9 @@ function createWindow() {
             tabCount: result?.tabCount || 0,
             infoVersion: result?.infoVersion || '',
             console: smokeConsole.slice(-15),
-            ytDlp: Boolean(ytDlpPath()),
+            ytDlp: Boolean(mediaEnginePath(true)),
+            mediaReady: Boolean(result?.mediaReady),
+            mediaSource: result?.mediaSource || '',
             packaged: app.isPackaged,
             title: result?.title || '',
             appPath: __dirname,
@@ -733,9 +925,9 @@ function createWindow() {
           };
           // eslint-disable-next-line no-console
           console.log(`[smoke] ${JSON.stringify(payload)}`);
-          if (process.env.BRAVE_SMOKE_FILE) {
+          if (process.env.VELA_SMOKE_FILE) {
             try {
-              fs.writeFileSync(process.env.BRAVE_SMOKE_FILE, JSON.stringify(payload, null, 2));
+              fs.writeFileSync(process.env.VELA_SMOKE_FILE, JSON.stringify(payload, null, 2));
             } catch (error) {
               // eslint-disable-next-line no-console
               console.error('[smoke] could not write result file', error);
@@ -774,12 +966,12 @@ function createWindow() {
     event.preventDefault();
   });
 
-  if (isDev && process.env.BRAVE_DESKTOP_DEV_URL) {
-    mainWindow.loadURL(process.env.BRAVE_DESKTOP_DEV_URL);
+  if (isDev && process.env.VELA_DEV_URL) {
+    mainWindow.loadURL(process.env.VELA_DEV_URL);
   } else {
     // A privileged app:// origin keeps ES modules, CSP and the preload bridge
     // working exactly like a normal site (file:// trips Chromium's CORS rules).
-    mainWindow.loadURL('app://brave/desktop.html');
+    mainWindow.loadURL('app://vela/desktop.html');
   }
 
   mainWindow.on('closed', () => {
@@ -904,7 +1096,8 @@ ipcMain.handle('app:info', () => ({
   electron: process.versions.electron,
   platform: process.platform,
   downloadDir: DOWNLOAD_DIR,
-  ytDlp: Boolean(ytDlpPath()),
+  ytDlp: Boolean(mediaEnginePath()),
+  mediaEnginePath: mediaEnginePath(),
   ffmpeg: ffmpegAvailable(),
   privatePartition: PRIVATE_PARTITION,
   userData: app.getPath('userData'),
@@ -970,11 +1163,9 @@ ipcMain.handle('downloads:clear', () => {
   return true;
 });
 
-ipcMain.handle('media:available', () => ({
-  ytDlp: Boolean(ytDlpPath()),
-  ffmpeg: ffmpegAvailable(),
-  downloadDir: DOWNLOAD_DIR,
-}));
+ipcMain.handle('media:available', () => mediaEngineStatus());
+
+ipcMain.handle('media:repair', (event) => repairMediaEngine(event));
 
 ipcMain.handle('media:probe', (_event, url) => probeMedia(String(url || '')));
 

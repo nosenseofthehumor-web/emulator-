@@ -1,10 +1,10 @@
 {
-  "name": "brave-desktop",
-  "productName": "Brave Desktop",
+  "name": "vela-browser",
+  "productName": "Vela Browser",
   "version": "0.1.0",
-  "description": "Standalone Brave-style desktop browser with Shields, downloads, media extraction and a VPN/proxy panel.",
+  "description": "Vela Browser \u2014 an independent privacy-first Windows browser with Shields, media extraction and a proxy tunnel.",
   "main": "main.js",
-  "author": "DroidPocket",
+  "author": "Vela Browser",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -16,9 +16,9 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "com.droidpocket.bravedesktop",
-    "productName": "Brave Desktop",
-    "copyright": "DroidPocket",
+    "appId": "com.vela.browser",
+    "productName": "Vela Browser",
+    "copyright": "Vela Browser",
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -34,6 +34,10 @@
       {
         "from": "bin/yt-dlp.exe",
         "to": "yt-dlp.exe"
+      },
+      {
+        "from": "bin/media-engine.bin",
+        "to": "media-engine.bin"
       }
     ],
     "asar": true,
@@ -47,11 +51,12 @@
         }
       ],
       "icon": "assets/icon.ico",
-      "artifactName": "BraveDesktop-${version}-portable.exe"
+      "artifactName": "VelaBrowser-${version}-portable.exe"
     },
     "portable": {
-      "artifactName": "BraveDesktop-${version}-portable.exe",
+      "artifactName": "VelaBrowser-${version}-portable.exe",
       "requestExecutionLevel": "user"
-    }
+    },
+    "executableName": "Vela"
   }
 }

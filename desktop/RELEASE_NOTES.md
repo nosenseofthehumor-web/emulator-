@@ -1,54 +1,35 @@
-# Brave Desktop for Windows
+# Vela Browser for Windows
 
-A standalone Windows browser built with Electron + Chromium, wrapped around an original
-Brave-inspired UI from this repository. **Portable EXE — no installer, no emulator, no Android.**
+Vela is an independent Windows browser: Electron + Chromium underneath, its own interface, icon
+and defaults. It is **not** Brave and carries no Brave branding.
 
-## Download
-
-Grab `BraveDesktop-0.1.0-portable.exe` below and double-click it.
+**Portable EXE** — double-click to run, no installer, no emulator, no Android.
 
 - Windows 10/11, 64-bit.
-- Portable: the app unpacks to your temp folder at launch; no install step.
-- SmartScreen will warn because the build is unsigned. Choose **More info → Run anyway**.
+- Unsigned build: SmartScreen warns. Choose **More info → Run anyway**.
 - First launch may take a few seconds while the portable wrapper unpacks.
 
-## What's inside
+## Highlights
 
-- **Real Chromium tabs** — normal and private windows, tab strip with favicons, back/forward,
-  stop/reload, `Ctrl+T` / `Ctrl+W` / `Ctrl+L` / `Ctrl+R`, middle-click to close, context menu.
-- **Shields** — a curated third-party tracker list enforced in Chromium's network stack,
-  per-page blocked counter and per-site off switch, HTTPS upgrades, private tabs on an
-  in-memory partition.
-- **Downloads** — Chromium download manager, progress, pause/cancel, show-in-folder, saved to
-  `Downloads\Brave Desktop`.
-- **Media extraction** — bundled `yt-dlp.exe` probes YouTube, Vimeo and ~1,800 other sites and
-  downloads MP4 (single-file) or audio-only M4A. If `ffmpeg` is on your PATH, merged 1080p/1440p/4K
-  options appear automatically.
-- **VPN / proxy panel** — region picker and tunnel UI; actual traffic routing is available through
-  Chromium's proxy stack (point it at your own SOCKS5/HTTP proxy, e.g. a WireGuard → SOCKS bridge).
-- **Rewards ledger** — local, clearly-labelled sample ledger (no real BAT moves).
-- **History, bookmarks, start page, Brave Brief samples, settings, keyboard shortcuts.**
+- Real Chromium tabs (normal + private), favicons, back/forward, shortcuts and context menu.
+- Shields: tracker blocking, per-page counter, per-site off switch, HTTPS upgrades.
+- Downloads with progress, pause/cancel and show-in-folder.
+- Media extraction: YouTube, Vimeo and ~1,800 sites; single-file MP4 or audio-only M4A.
+  The media engine ships twice and self-repairs if Windows removes it. 1080p+ merges appear when
+  `ffmpeg` is on PATH.
+- VPN/proxy panel with real Chromium proxy routing for your own SOCKS5/HTTP proxy.
+- Local rewards ledger, history, bookmarks, start page and settings.
+
+## Media engine
+
+If the Media panel ever reports a missing engine, press **Install media engine**. Vela extracts the
+bundled `media-engine.bin`, verifies it by running it, and falls back to a one-time official
+download if the file was quarantined. No reinstall and no build-artifact hunt required.
 
 ## Honest scope
 
-- This is an independent open-source prototype, **not** the official Brave browser and not
-  affiliated with Brave Software. "Brave" here names the feature set, and the UI is original.
-- Shields use a curated list, not the full Brave ad-block engine; some sites that rely on
-  blocked scripts may need the per-site toggle.
-- The VPN region list is a product prototype. Only the opt-in proxy field changes real routing.
-- Rewards/BAT figures are simulated locally; nothing is custodial.
-- Media extraction relies on yt-dlp and site terms of service. Download only what you have the
-  right to download.
-
-## Build it yourself
-
-The EXE is produced by `.github/workflows/brave-desktop.yml` on a `windows-latest` runner:
-
-```powershell
-npm install
-npm run build:desktop
-cd desktop
-npm install
-# place yt-dlp.exe in desktop/bin/ (CI downloads it automatically)
-npx electron-builder --win portable --publish never
-```
+- Independent prototype; not affiliated with Brave Software.
+- Shields use a curated list, not a full ad-block engine.
+- VPN regions are UI-only; only the proxy field changes real routing.
+- Rewards/BAT figures are simulated locally.
+- Download only media you have the right to download.
