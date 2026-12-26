@@ -24,6 +24,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   searchEngine: 'duckduckgo',
   shieldsEnabled: true,
   httpsUpgrade: true,
+  youtubeAds: true,
   showNews: true,
   showShieldBadge: true,
   downloadMediaToPlaylist: true,

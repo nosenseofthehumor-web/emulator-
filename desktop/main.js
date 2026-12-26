@@ -17,7 +17,9 @@ const {
   protocol,
   session,
   shell,
+  webContents,
 } = require('electron');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
@@ -133,6 +135,7 @@ const TRACKER_DOMAINS = [
 const shieldState = {
   enabled: true,
   httpsUpgrade: true,
+  youtubeAds: true,
   disabledHosts: new Set(),
 };
 
@@ -176,12 +179,40 @@ function countBlock(webContentsId, host) {
   if (host && entry.hosts.size < 80) entry.hosts.add(host);
 }
 
+/**
+ * YouTube's ads are mostly first-party, so a host list alone cannot stop them.
+ * These are the paths the player uses to request and report ad breaks; the
+ * cosmetic layer below skips the rest.
+ */
+function isYoutubeAdUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    const host = url.hostname.replace(/^www\./i, '').toLowerCase();
+    if (host !== 'youtube.com' && !host.endsWith('.youtube.com')) return false;
+    const pathname = url.pathname.toLowerCase();
+    return (
+      pathname.startsWith('/api/stats/ads') ||
+      pathname.startsWith('/api/stats/atr') ||
+      pathname.startsWith('/pagead/') ||
+      pathname.startsWith('/ptracking') ||
+      pathname.startsWith('/get_midroll_info')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function attachShields(ses, label) {
   ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
     try {
       if (!shieldState.enabled) return callback({});
       if (details.resourceType === 'mainFrame') return callback({});
       if (isSiteDisabled(details.initiator || details.referrer || '')) return callback({});
+
+      if (shieldState.youtubeAds && isYoutubeAdUrl(details.url)) {
+        countBlock(details.webContentsId, 'youtube.com (ads)');
+        return callback({ cancel: true });
+      }
 
       const host = safeHostname(details.url);
       if (host && isTrackerHost(host)) {
@@ -195,6 +226,163 @@ function attachShields(ses, label) {
   });
   // eslint-disable-next-line no-console
   console.log(`[shields] attached to ${label}`);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  YouTube ad skipping (cosmetic layer)                                      */
+/* -------------------------------------------------------------------------- */
+
+const YOUTUBE_AD_SELECTORS = [
+  '#player-ads',
+  '#masthead-ad',
+  'ytd-ad-slot-renderer',
+  'ytd-display-ad-renderer',
+  'ytd-promoted-sparkles-web-renderer',
+  'ytd-promoted-video-renderer',
+  'ytd-compact-promoted-video-renderer',
+  'ytd-banner-promo-renderer',
+  'ytd-statement-banner-renderer',
+  'ytd-in-feed-ad-layout-renderer',
+  'ytd-video-masthead-ad-v3-renderer',
+  'ytd-player-legacy-desktop-watch-ads-renderer',
+  'ytmusic-mealbar-promo-renderer',
+  'ytmusic-statement-banner-renderer',
+  '.ytp-ad-overlay-slot',
+  '.ytp-ad-overlay-container',
+  '.ytp-ad-image-overlay',
+  '.ytp-ad-text-overlay',
+  '.ytp-ad-progress-list',
+];
+
+const YOUTUBE_AD_CSS = `${YOUTUBE_AD_SELECTORS.join(',')}{display:none!important}`;
+
+/** webContentsId -> key returned by insertCSS */
+const youtubeAdCssKeys = new Map();
+
+function isYoutubePage(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./i, '').toLowerCase();
+    return host === 'youtube.com' || host.endsWith('.youtube.com');
+  } catch {
+    return false;
+  }
+}
+
+function youtubeAdScript() {
+  return `(() => {
+  const selectors = ${JSON.stringify(YOUTUBE_AD_SELECTORS)};
+  const styleId = 'vela-youtube-ad-style';
+  const existing = window.__velaYoutubeAds;
+  if (existing && typeof existing.start === 'function') { existing.start(); return; }
+
+  const hideAds = () => {
+    for (const selector of selectors) {
+      let nodes = [];
+      try { nodes = document.querySelectorAll(selector); } catch (error) { nodes = []; }
+      for (const node of nodes) {
+        if (node && node.style) node.style.setProperty('display', 'none', 'important');
+      }
+    }
+  };
+
+  const skipAds = () => {
+    const player = document.querySelector('#movie_player');
+    if (!player || !player.classList.contains('ad-showing')) return;
+    for (const selector of ['.ytp-ad-skip-button', '.ytp-ad-skip-button-modern', '.ytp-skip-ad-button', 'button.ytp-ad-skip-button-container']) {
+      const button = document.querySelector(selector);
+      if (button && typeof button.click === 'function') {
+        try { button.click(); } catch (error) { /* button not ready */ }
+      }
+    }
+    const video = player.querySelector('video');
+    if (video && Number.isFinite(video.duration) && video.duration > 0) {
+      try { video.currentTime = video.duration; } catch (error) { /* seek refused */ }
+    }
+  };
+
+  const api = { timer: null, observer: null };
+  const stop = () => {
+    if (api.timer) clearInterval(api.timer);
+    if (api.observer) api.observer.disconnect();
+    api.timer = null;
+    api.observer = null;
+    const style = document.getElementById(styleId);
+    if (style) style.remove();
+    for (const selector of selectors) {
+      let nodes = [];
+      try { nodes = document.querySelectorAll(selector); } catch (error) { nodes = []; }
+      for (const node of nodes) {
+        if (node && node.style && node.style.getPropertyPriority('display') === 'important') {
+          node.style.removeProperty('display');
+        }
+      }
+    }
+  };
+  const tick = () => { hideAds(); skipAds(); };
+  const start = () => {
+    stop();
+    tick();
+    api.timer = setInterval(tick, 800);
+    api.observer = new MutationObserver(tick);
+    api.observer.observe(document.documentElement, { childList: true, subtree: true });
+  };
+
+  api.start = start;
+  api.stop = stop;
+  window.__velaYoutubeAds = api;
+  window.__velaYoutubeAdsStop = stop;
+  start();
+})();`;
+}
+
+async function applyYoutubeAds(contents) {
+  if (!contents || (typeof contents.isDestroyed === 'function' && contents.isDestroyed())) return;
+  let pageUrl = '';
+  try {
+    pageUrl = contents.getURL();
+  } catch {
+    pageUrl = '';
+  }
+  const enabled =
+    shieldState.enabled && shieldState.youtubeAds && isYoutubePage(pageUrl) && !isSiteDisabled(pageUrl);
+
+  if (!enabled) {
+    const key = youtubeAdCssKeys.get(contents.id);
+    if (key) {
+      youtubeAdCssKeys.delete(contents.id);
+      try {
+        contents.removeInsertedCSS(key);
+      } catch {
+        /* tab already navigated away */
+      }
+    }
+    try {
+      await contents.executeJavaScript('window.__velaYoutubeAdsStop && window.__velaYoutubeAdsStop();', true);
+    } catch {
+      /* no page yet */
+    }
+    return;
+  }
+
+  if (!youtubeAdCssKeys.has(contents.id)) {
+    try {
+      const key = await contents.insertCSS(YOUTUBE_AD_CSS);
+      youtubeAdCssKeys.set(contents.id, key);
+    } catch {
+      /* page not ready; the script still hides slots */
+    }
+  }
+  try {
+    await contents.executeJavaScript(youtubeAdScript(), true);
+  } catch {
+    /* page not ready */
+  }
+}
+
+function refreshYoutubeAds() {
+  for (const contents of webContents.getAllWebContents()) {
+    if (contents.getType() === 'webview') void applyYoutubeAds(contents);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -547,6 +735,132 @@ function cookieSourceArgs(value) {
   return ['--cookies-from-browser', source];
 }
 
+const TEMP_COOKIE_FILES = new Set();
+
+function cleanupTempCookieFile(file) {
+  if (!file) return;
+  TEMP_COOKIE_FILES.delete(file);
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    /* already removed */
+  }
+}
+
+function netscapeCookieLine(cookie) {
+  const domain = String(cookie.domain || '').trim();
+  if (!domain) return '';
+  const name = String(cookie.name || '').replace(/[\t\r\n]/g, '');
+  if (!name) return '';
+  const value = String(cookie.value || '').replace(/[\t\r\n]/g, '');
+  const includeSubdomains = domain.startsWith('.') ? 'TRUE' : 'FALSE';
+  const secure = cookie.secure ? 'TRUE' : 'FALSE';
+  const expires =
+    Number.isFinite(cookie.expirationDate) && cookie.expirationDate > 0
+      ? Math.floor(cookie.expirationDate)
+      : 0;
+  const domainField = `${cookie.httpOnly ? '#HttpOnly_' : ''}${domain}`;
+  return [domainField, includeSubdomains, cookie.path || '/', secure, expires, name, value].join('\t');
+}
+
+/**
+ * “Vela Browser” means the session of this very app: the cookies of every tab
+ * are exported to a short-lived Netscape file, handed to yt-dlp, then removed.
+ * That is why signing in inside Vela is enough — no second browser required.
+ */
+function cookieDomain(host) {
+  const parts = String(host || '').toLowerCase().split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  return parts.slice(-2).join('.');
+}
+
+/** Keep the export small: only cookies that can apply to this target site. */
+function cookieRelevantToTarget(cookie, targetUrl) {
+  let host = '';
+  if (!targetUrl) return true;
+  try {
+    host = new URL(targetUrl).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  const domain = String(cookie.domain || '').replace(/^\./, '').toLowerCase();
+  if (!domain) return false;
+  if (host === domain || host.endsWith(`.${domain}`)) return true;
+
+  const base = cookieDomain(host);
+  if (base && (domain === base || domain.endsWith(`.${base}`))) return true;
+
+  // YouTube sign-in and its CDN live beside youtube.com on google.com.
+  if (base === 'youtube.com' || host === 'youtu.be') {
+    return (
+      domain === 'google.com' ||
+      domain.endsWith('.google.com') ||
+      domain === 'youtube.com' ||
+      domain.endsWith('.youtube.com') ||
+      domain === 'googlevideo.com' ||
+      domain.endsWith('.googlevideo.com')
+    );
+  }
+  return false;
+}
+
+async function prepareMediaCookies(value, targetUrl) {
+  const source = String(value || '').trim().toLowerCase();
+  if (source !== 'vela') {
+    return { args: cookieSourceArgs(source), cleanup: null, usedVela: false };
+  }
+
+  let cookies = [];
+  try {
+    cookies = await session.defaultSession.cookies.get({});
+  } catch (error) {
+    return {
+      args: [],
+      cleanup: null,
+      usedVela: true,
+      error: `Could not read Vela’s cookies: ${error.message}`,
+    };
+  }
+
+  const lines = cookies
+    .filter((cookie) => cookieRelevantToTarget(cookie, targetUrl))
+    .map(netscapeCookieLine)
+    .filter(Boolean)
+    .slice(0, 4_000);
+  if (lines.length === 0) {
+    return { args: [], cleanup: null, usedVela: true, empty: true };
+  }
+
+  const file = path.join(
+    app.getPath('temp'),
+    `vela-cookies-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.txt`
+  );
+  try {
+    fs.writeFileSync(file, `# Netscape HTTP Cookie File\n${lines.join('\n')}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (error) {
+    return {
+      args: [],
+      cleanup: null,
+      usedVela: true,
+      error: `Could not prepare Vela’s cookies: ${error.message}`,
+    };
+  }
+  TEMP_COOKIE_FILES.add(file);
+  return {
+    args: ['--cookies', file],
+    cleanup: () => cleanupTempCookieFile(file),
+    usedVela: true,
+  };
+}
+
+app.on('will-quit', () => {
+  for (const file of Array.from(TEMP_COOKIE_FILES)) cleanupTempCookieFile(file);
+});
+
 /**
  * Turn yt-dlp's output into something a person can act on, while keeping the
  * raw tail for the "Error details" section.
@@ -563,7 +877,7 @@ function describeMediaFailure(rawOutput, code) {
 
   if (/sign in to confirm|not a bot|confirm you.{0,4}re not a bot|cookies-from-browser/.test(lower)) {
     message =
-      'The site asked for a sign-in check. Set “Use cookies from” to the browser where you are signed in, then try again.';
+      'The site asked for a sign-in check. Sign in to it in a Vela tab, then choose “Vela Browser” under “Use cookies from” and try again.';
   } else if (/ffmpeg (is )?not (installed|found)|ffmpeg.*not found|postprocessing: ffmpeg/.test(lower)) {
     message =
       'This quality needs ffmpeg to merge audio and video. Choose a single-file quality instead.';
@@ -574,7 +888,8 @@ function describeMediaFailure(rawOutput, code) {
   } else if (/private video|video unavailable|removed by the uploader|not available in your country/.test(lower)) {
     message = 'This video cannot be downloaded (private, removed or region-locked).';
   } else if (/http error 403|forbidden/.test(lower)) {
-    message = 'The site refused the download (HTTP 403). Try again with cookies from your browser.';
+    message =
+      'The site refused the download (HTTP 403). Sign in to it in a Vela tab and choose “Vela Browser” under “Use cookies from”, then try again.';
   } else if (/unable to extract|player response|nsig|signature|javascript runtime/.test(lower)) {
     message =
       'The site changed its player. Press Install media engine in Media to update yt-dlp, then retry.';
@@ -679,11 +994,25 @@ function buildMediaOptions(info, hasFfmpeg) {
   return options;
 }
 
-function probeMedia(rawUrl, cookiesFromBrowser) {
+async function probeMedia(rawUrl, cookiesFromBrowser) {
+  const prepared = await prepareMediaCookies(cookiesFromBrowser, rawUrl);
+  if (prepared.error) {
+    return {
+      ok: false,
+      error: prepared.error,
+      options: [],
+      ffmpeg: ffmpegAvailable(),
+    };
+  }
+
   return new Promise((resolve) => {
+    const finish = (payload) => {
+      if (prepared.cleanup) prepared.cleanup();
+      resolve(payload);
+    };
     const binary = mediaEnginePath();
     if (!binary) {
-      resolve({
+      finish({
         ok: false,
         error:
           'The media engine is not installed yet. Open Media and press Install media engine.',
@@ -698,7 +1027,7 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
       '--no-warnings',
       '--no-playlist',
       '--no-cache-dir',
-      ...cookieSourceArgs(cookiesFromBrowser),
+      ...prepared.args,
       rawUrl,
     ];
     const child = spawn(binary, args, { windowsHide: true });
@@ -709,7 +1038,7 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
       if (!settled) {
         settled = true;
         child.kill();
-        resolve({ ok: false, error: 'yt-dlp timed out after 90 seconds.', options: [] });
+        finish({ ok: false, error: 'yt-dlp timed out after 90 seconds.', options: [] });
       }
     }, 90_000);
 
@@ -723,7 +1052,7 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ ok: false, error: `Could not start yt-dlp: ${error.message}`, options: [] });
+      finish({ ok: false, error: `Could not start yt-dlp: ${error.message}`, options: [] });
     });
     child.on('close', (code) => {
       if (settled) return;
@@ -731,7 +1060,7 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
       clearTimeout(timer);
       if (code !== 0) {
         const failure = describeMediaFailure(stderr || stdout, code);
-        resolve({
+        finish({
           ok: false,
           error: failure.message,
           details: failure.details,
@@ -743,7 +1072,7 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
       try {
         const info = JSON.parse(stdout);
         const hasFfmpeg = ffmpegAvailable();
-        resolve({
+        finish({
           ok: true,
           title: info.title || 'Untitled media',
           uploader: info.uploader || info.channel || info.creator || '',
@@ -755,13 +1084,14 @@ function probeMedia(rawUrl, cookiesFromBrowser) {
           ffmpeg: hasFfmpeg,
         });
       } catch (error) {
-        resolve({ ok: false, error: `Could not read yt-dlp output: ${error.message}`, options: [] });
+        finish({ ok: false, error: `Could not read yt-dlp output: ${error.message}`, options: [] });
       }
     });
   });
 }
 
-function startMediaDownload(payload) {
+function startMediaDownload(payload, preparedCookies) {
+  const prepared = preparedCookies || { args: [], cleanup: null };
   const binary = mediaEnginePath();
   if (!binary) {
     return { ok: false, error: 'The media engine is not installed yet. Open Media and press Install media engine.' };
@@ -779,7 +1109,7 @@ function startMediaDownload(payload) {
   const selector = payload.selector || 'b[ext=mp4]/b';
   const title = payload.title || 'Media';
   const outputTemplate = path.join(DOWNLOAD_DIR, '%(title).120B [%(id)s].%(ext)s');
-  const cookieArgs = cookieSourceArgs(payload.cookiesFromBrowser);
+  const cookieArgs = prepared.args;
   const attempts = mediaSelectorAttempts(selector, ffmpegAvailable());
 
   const job = {
@@ -801,6 +1131,7 @@ function startMediaDownload(payload) {
     lastEmit: 0,
     attempts,
     cookieArgs,
+    cookieCleanup: prepared.cleanup,
     stderrText: '',
     stderrLines: [],
     stdoutBuffer: '',
@@ -839,12 +1170,24 @@ function startMediaDownload(payload) {
     }
   };
 
+  const releaseCookies = () => {
+    if (!entry.cookieCleanup) return;
+    const cleanup = entry.cookieCleanup;
+    entry.cookieCleanup = null;
+    try {
+      cleanup();
+    } catch {
+      /* temp file already gone */
+    }
+  };
+
   const finishFailure = (rawOutput, code) => {
     const failure = describeMediaFailure(rawOutput, code);
     job.status = 'failed';
     job.error = failure.message;
     job.details = failure.details;
     job.note = null;
+    releaseCookies();
     emit(true);
     mediaJobs.delete(id);
   };
@@ -914,6 +1257,7 @@ function startMediaDownload(payload) {
       job.error = `Could not start yt-dlp: ${error.message}`;
       job.details = null;
       job.note = null;
+      releaseCookies();
       emit(true);
       mediaJobs.delete(id);
     });
@@ -941,6 +1285,7 @@ function startMediaDownload(payload) {
             /* ignore */
           }
         }
+        releaseCookies();
         emit(true);
         mediaJobs.delete(id);
         return;
@@ -1149,6 +1494,18 @@ function createWindow() {
     }
   });
 
+  mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
+    const refresh = () => {
+      void applyYoutubeAds(guest);
+    };
+    guest.on('did-finish-load', refresh);
+    guest.on('did-navigate', refresh);
+    guest.on('did-navigate-in-page', refresh);
+    guest.on('destroyed', () => {
+      youtubeAdCssKeys.delete(guest.id);
+    });
+  });
+
   // Keep the shell itself on the local renderer; anything else opens externally.
   mainWindow.webContents.on('will-navigate', (event) => {
     event.preventDefault();
@@ -1314,14 +1671,17 @@ ipcMain.handle('app:showItem', (_event, target) => {
 ipcMain.handle('shield:set', (_event, payload) => {
   if (typeof payload.enabled === 'boolean') shieldState.enabled = payload.enabled;
   if (typeof payload.httpsUpgrade === 'boolean') shieldState.httpsUpgrade = payload.httpsUpgrade;
+  if (typeof payload.youtubeAds === 'boolean') shieldState.youtubeAds = payload.youtubeAds;
   if (Array.isArray(payload.disabledHosts)) {
     shieldState.disabledHosts = new Set(
       payload.disabledHosts.map((host) => String(host).toLowerCase()).filter(Boolean)
     );
   }
+  refreshYoutubeAds();
   return {
     enabled: shieldState.enabled,
     httpsUpgrade: shieldState.httpsUpgrade,
+    youtubeAds: shieldState.youtubeAds,
     disabledHosts: Array.from(shieldState.disabledHosts),
   };
 });
@@ -1361,7 +1721,12 @@ ipcMain.handle('media:probe', (_event, payload) => {
   return probeMedia(String(url || ''), cookies);
 });
 
-ipcMain.handle('media:download', (_event, payload) => startMediaDownload(payload || {}));
+ipcMain.handle('media:download', async (_event, payload) => {
+  const request = payload || {};
+  const prepared = await prepareMediaCookies(request.cookiesFromBrowser, request.url);
+  if (prepared.error) return { ok: false, error: prepared.error };
+  return startMediaDownload(request, prepared);
+});
 
 ipcMain.handle('media:cancel', (_event, id) => {
   const key = String(id);
@@ -1377,6 +1742,14 @@ ipcMain.handle('media:cancel', (_event, id) => {
     if (entry.child) entry.child.kill();
   } catch {
     /* already gone */
+  }
+  if (entry.cookieCleanup) {
+    try {
+      entry.cookieCleanup();
+    } catch {
+      /* temp file already gone */
+    }
+    entry.cookieCleanup = null;
   }
   broadcast('media:progress', { ...entry.job });
   mediaJobs.delete(key);

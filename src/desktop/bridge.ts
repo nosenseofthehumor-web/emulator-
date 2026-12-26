@@ -21,7 +21,7 @@ const browserMock: VelaApi = {
   openPath: async () => false,
   showItemInFolder: async () => false,
   shields: {
-    set: async (payload) => payload,
+    set: async (payload) => ({ ...payload }),
     stats: async () => ({ blocked: 0, hosts: [] }),
     resetStats: async () => true,
   },

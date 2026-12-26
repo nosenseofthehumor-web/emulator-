@@ -147,9 +147,11 @@ export function ShieldsPanel({
   blockedHosts,
   enabled,
   httpsUpgrade,
+  youtubeAds,
   siteDisabled,
   onToggleEnabled,
   onToggleHttps,
+  onToggleYoutubeAds,
   onToggleSite,
   onClose,
 }: {
@@ -158,9 +160,11 @@ export function ShieldsPanel({
   blockedHosts: string[];
   enabled: boolean;
   httpsUpgrade: boolean;
+  youtubeAds: boolean;
   siteDisabled: boolean;
   onToggleEnabled: () => void;
   onToggleHttps: () => void;
+  onToggleYoutubeAds: () => void;
   onToggleSite: () => void;
   onClose: () => void;
 }) {
@@ -195,6 +199,13 @@ export function ShieldsPanel({
           onChange={onToggleEnabled}
         />
         <SettingRow
+          label="Block YouTube video ads"
+          description="Hides ad slots and skips in-player ads on youtube.com. Best effort — YouTube changes its player often."
+          checked={youtubeAds}
+          onChange={onToggleYoutubeAds}
+          disabled={!enabled}
+        />
+        <SettingRow
           label="Upgrade connections to HTTPS"
           description="HTTP addresses are rewritten to https:// when possible."
           checked={httpsUpgrade}
@@ -226,8 +237,9 @@ export function ShieldsPanel({
       )}
 
       <p className="mt-3 text-[10px] leading-relaxed text-slate-600">
-        Blocking runs in Chromium’s network stack with a curated tracker list. It is not a full
-        EasyList-equivalent engine — turn Shields off per site if a login or video player breaks.
+        Blocking runs in Chromium’s network stack with a curated tracker list, plus a YouTube ad
+        layer that cancels ad requests and skips in-player ads. It is not a full EasyList engine —
+        turn Shields off per site if a login or video player breaks.
       </p>
     </PanelFrame>
   );
@@ -619,7 +631,7 @@ export function MediaPanel({
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
   const [errorDetails, setErrorDetails] = useState('');
-  const [cookiesFromBrowser, setCookiesFromBrowser] = useState('');
+  const [cookiesFromBrowser, setCookiesFromBrowser] = useState('vela');
   const [starting, setStarting] = useState(false);
   const [localAvailability, setLocalAvailability] = useState<MediaAvailability | null>(availability);
   const [repairing, setRepairing] = useState(false);
@@ -747,19 +759,27 @@ export function MediaPanel({
         </button>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-        <span>If the site asks you to sign in:</span>
-        <select
-          value={cookiesFromBrowser}
-          onChange={(event) => setCookiesFromBrowser(event.target.value)}
-          className="rounded-md border border-white/10 bg-[#0d1014] px-2 py-1 text-[11px] text-slate-200 focus:border-[#2DD4BF]/60 focus:outline-none"
-        >
-          <option value="">No browser cookies</option>
-          <option value="chrome">Use Chrome cookies</option>
-          <option value="edge">Use Edge cookies</option>
-          <option value="firefox">Use Firefox cookies</option>
-          <option value="brave">Use Brave cookies</option>
-        </select>
+      <div className="mt-2 space-y-1">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+          <span>If the site asks you to sign in:</span>
+          <select
+            value={cookiesFromBrowser}
+            onChange={(event) => setCookiesFromBrowser(event.target.value)}
+            className="rounded-md border border-white/10 bg-[#0d1014] px-2 py-1 text-[11px] text-slate-200 focus:border-[#2DD4BF]/60 focus:outline-none"
+          >
+            <option value="vela">Use Vela Browser (this app)</option>
+            <option value="">No cookies</option>
+            <option value="chrome">Use Chrome cookies</option>
+            <option value="edge">Use Edge cookies</option>
+            <option value="firefox">Use Firefox cookies</option>
+            <option value="brave">Use Brave cookies</option>
+          </select>
+        </div>
+        <p className="text-[10px] leading-relaxed text-slate-600">
+          {cookiesFromBrowser === 'vela'
+            ? 'Sign in to the site in a Vela tab first. Vela passes a temporary cookie file to the downloader and deletes it when the job ends.'
+            : 'Cookies are read directly from the browser you choose.'}
+        </p>
       </div>
 
       {localAvailability && !localAvailability.ytDlp && (

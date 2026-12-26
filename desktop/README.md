@@ -11,9 +11,9 @@ through a release page.
 | Area | Behaviour |
 | --- | --- |
 | Tabs | Real Chromium guests via Electron `<webview>`; normal and private (in-memory partition), favicons, back/forward/reload, middle-click close, keyboard shortcuts. |
-| Shields | Curated third-party tracker list enforced in `session.webRequest`; per-page blocked counter + host list, per-site off switch, HTTPS upgrades. |
+| Shields | Curated third-party tracker list plus YouTube ad-request cancellation in `session.webRequest`; YouTube ad-slot hiding/skipping in the guest page; per-page blocked counter + host list, per-site off switch, HTTPS upgrades. |
 | Downloads | Chromium download manager with progress/pause/cancel/reveal, saved to `Downloads\Vela Browser`. |
-| Media | Bundled media engine (`yt-dlp`): single-file MP4 or M4A; merged HD formats appear when `ffmpeg` is on `PATH`. The engine ships twice (`yt-dlp.exe` + renamed `media-engine.bin`) and self-repairs. |
+| Media | Bundled media engine (`yt-dlp`): single-file MP4 or M4A; merged HD formats appear when `ffmpeg` is on `PATH`. The engine ships twice (`yt-dlp.exe` + renamed `media-engine.bin`) and self-repairs. Cookie source “Vela Browser (this app)” exports the current Vela session to a temporary cookie file and deletes it when the job ends. |
 | VPN / proxy | Region + tunnel UI, plus **real** Chromium proxy routing to a user-supplied SOCKS5/HTTP proxy. |
 | Rewards | Local sample ledger; no real transfers. |
 | Data | History, bookmarks, settings and session state in `localStorage`; nothing leaves the machine. |
@@ -78,7 +78,7 @@ Output: `desktop/dist/VelaBrowser-<version>-portable.exe`.
 ## Known limits
 
 - Unsigned build: Windows SmartScreen warns. Choose *More info → Run anyway*.
-- Shields are a curated list, not a full ad-block engine; some sites may need the per-site toggle.
+- Shields are a curated list plus a YouTube-specific ad layer, not a full EasyList engine; YouTube can still change how it serves ads.
 - VPN region list is UI-only; only the proxy field changes real routing.
 - Media downloads are subject to site terms and to media-engine updates.
 - x64 only. No auto-update yet.

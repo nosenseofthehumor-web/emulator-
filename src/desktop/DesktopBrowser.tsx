@@ -159,9 +159,10 @@ export function DesktopBrowser() {
     void bridge.shields.set({
       enabled: settings.shieldsEnabled,
       httpsUpgrade: settings.httpsUpgrade,
+      youtubeAds: settings.youtubeAds,
       disabledHosts: disabledShieldHosts,
     });
-  }, [settings.shieldsEnabled, settings.httpsUpgrade, disabledShieldHosts]);
+  }, [settings.shieldsEnabled, settings.httpsUpgrade, settings.youtubeAds, disabledShieldHosts]);
 
   const handleInternal = useCallback(
     (raw: string) => {
@@ -828,9 +829,11 @@ export function DesktopBrowser() {
             blockedHosts={activeTab?.blockedHosts ?? []}
             enabled={settings.shieldsEnabled}
             httpsUpgrade={settings.httpsUpgrade}
+            youtubeAds={settings.youtubeAds}
             siteDisabled={siteDisabled}
             onToggleEnabled={() => applySettings({ shieldsEnabled: !settings.shieldsEnabled })}
             onToggleHttps={() => applySettings({ httpsUpgrade: !settings.httpsUpgrade })}
+            onToggleYoutubeAds={() => applySettings({ youtubeAds: !settings.youtubeAds })}
             onToggleSite={() => {
               if (activeHost) controller.toggleShieldForHost(activeHost);
             }}

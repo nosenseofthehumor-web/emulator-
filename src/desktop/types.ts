@@ -102,8 +102,14 @@ export interface VelaApi {
     set: (payload: {
       enabled: boolean;
       httpsUpgrade: boolean;
+      youtubeAds: boolean;
       disabledHosts: string[];
-    }) => Promise<{ enabled: boolean; httpsUpgrade: boolean; disabledHosts: string[] }>;
+    }) => Promise<{
+      enabled: boolean;
+      httpsUpgrade: boolean;
+      youtubeAds: boolean;
+      disabledHosts: string[];
+    }>;
     stats: (webContentsId: number) => Promise<ShieldStats>;
     resetStats: (webContentsId: number) => Promise<boolean>;
   };
@@ -179,6 +185,7 @@ export interface DesktopSettings {
   searchEngine: 'duckduckgo' | 'google' | 'startpage' | 'ecosia' | 'wikipedia';
   shieldsEnabled: boolean;
   httpsUpgrade: boolean;
+  youtubeAds: boolean;
   showNews: boolean;
   showShieldBadge: boolean;
   downloadMediaToPlaylist: boolean;
