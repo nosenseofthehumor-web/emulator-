@@ -68,11 +68,20 @@ jobs:
           if (Test-Path $env:BRAVE_SMOKE_FILE) {
             $payload = Get-Content $env:BRAVE_SMOKE_FILE -Raw
             Write-Host $payload
-            if ($code -ne 0) { Write-Host "::error title=Source smoke failed::$payload" }
+            $flat = ($payload -replace "\r", " " -replace "\n", " ")
+            if ($code -ne 0) { Write-Host "::error title=Source smoke failed::$flat" }
           } else {
             Write-Host "::error title=Source smoke failed::no result file (exit $code)"
           }
           exit $code
+
+      - name: Upload smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-diagnostics
+          path: ${{ runner.temp }}/source-smoke.json
+          if-no-files-found: ignore
 
       - name: Package portable Windows EXE
         working-directory: desktop

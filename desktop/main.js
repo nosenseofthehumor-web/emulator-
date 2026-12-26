@@ -672,7 +672,6 @@ function createWindow() {
       const smokeUrl = process.env.BRAVE_SMOKE_URL || '';
       if (smokeUrl) {
         setTimeout(() => broadcast('open-url', smokeUrl), 2500);
-        setTimeout(() => broadcast('open-url', smokeUrl), 5000);
       }
       setTimeout(async () => {
         try {
