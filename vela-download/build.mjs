@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const REPO = 'nosenseofthehumor-web/emulator-';
 const REF = 'vela-artifact';
@@ -22,7 +23,8 @@ const EXPECTED_SIZE = 97_622_196;
 const EXPECTED_SHA256 =
   'd1d111dc15f5caefbd65165c5ffc11d3e5a41ab356fcf803d9f7a055c8f0a47c';
 
-const OUT_DIR = path.join('vela-download', 'public');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OUT_DIR = path.join(HERE, 'public');
 const OUT_FILE = path.join(OUT_DIR, FILE_NAME);
 
 async function downloadPart(part) {
@@ -72,7 +74,7 @@ async function main() {
 
   await mkdir(OUT_DIR, { recursive: true });
   await writeFile(OUT_FILE, bytes);
-  await copyFile(path.join('vela-download', 'index.html'), path.join(OUT_DIR, 'index.html'));
+  await copyFile(path.join(HERE, 'index.html'), path.join(OUT_DIR, 'index.html'));
   await writeFile(
     path.join(OUT_DIR, `${FILE_NAME}.sha256`),
     `${sha256}  ${FILE_NAME}\n`,
