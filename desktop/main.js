@@ -1,0 +1,918 @@
+'use strict';
+
+/**
+ * Brave Desktop — Electron main process.
+ *
+ * Deliberately dependency-free: shields, downloads, the yt-dlp media bridge and
+ * proxy routing all live here, while the renderer stays an ordinary React app.
+ */
+
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  clipboard,
+  ipcMain,
+  protocol,
+  session,
+  shell,
+} = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+const APP_ID = 'com.droidpocket.bravedesktop';
+const PRIVATE_PARTITION = 'brave-private';
+const SMOKE_TEST = process.argv.includes('--smoke');
+const isDev = !app.isPackaged;
+
+if (SMOKE_TEST) app.disableHardwareAcceleration();
+
+let mainWindow = null;
+
+/* -------------------------------------------------------------------------- */
+/*  Shields                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** Third-party hosts blocked before they load (curated, not a full EasyList). */
+const TRACKER_DOMAINS = [
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'adservice.google.com',
+  'googletagservices.com',
+  'googletagmanager.com',
+  'google-analytics.com',
+  'analytics.google.com',
+  'region1.google-analytics.com',
+  'facebook.net',
+  'connect.facebook.net',
+  'facebook.com/tr',
+  'scorecardresearch.com',
+  'quantserve.com',
+  'criteo.com',
+  'criteo.net',
+  'taboola.com',
+  'outbrain.com',
+  'adnxs.com',
+  'adsrvr.org',
+  'rubiconproject.com',
+  'pubmatic.com',
+  'openx.net',
+  'casalemedia.com',
+  'serving-sys.com',
+  'smartadserver.com',
+  'moatads.com',
+  'amazon-adsystem.com',
+  'media.net',
+  'bidswitch.net',
+  'yieldmo.com',
+  '3lift.com',
+  'indexww.com',
+  'mathtag.com',
+  'bluekai.com',
+  'krxd.net',
+  'demdex.net',
+  'everesttech.net',
+  'omtrdc.net',
+  'adobedtm.com',
+  'chartbeat.com',
+  'newrelic.com',
+  'hotjar.com',
+  'mixpanel.com',
+  'segment.io',
+  'segment.com',
+  'fullstory.com',
+  'mouseflow.com',
+  'clarity.ms',
+  'bat.bing.com',
+  'optimizely.com',
+  'vwo.com',
+  'crazyegg.com',
+  'heapanalytics.com',
+  'amplitude.com',
+  'branch.io',
+  'appsflyer.com',
+  'adjust.com',
+  'kochava.com',
+  'bugsnag.com',
+  'rollbar.com',
+  'sentry-cdn.com',
+  'pinterest.com/ct',
+  'sc-static.net',
+  'snapchat.com/p',
+  'tiktok.com/i18n/pixel',
+  'ads-twitter.com',
+  'static.ads-twitter.com',
+  'analytics.tiktok.com',
+  'tr.snapchat.com',
+  'px.ads.linkedin.com',
+  'ads.linkedin.com',
+  'rubiconproject.net',
+];
+
+const shieldState = {
+  enabled: true,
+  httpsUpgrade: true,
+  disabledHosts: new Set(),
+};
+
+/** webContentsId -> { blocked: number, hosts: Set<string> } */
+const shieldCounts = new Map();
+
+function safeHostname(value) {
+  try {
+    return new URL(value).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function hostMatches(host, domain) {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function isTrackerHost(host) {
+  return TRACKER_DOMAINS.some((domain) => hostMatches(host, domain));
+}
+
+function isSiteDisabled(initiator) {
+  if (shieldState.disabledHosts.size === 0) return false;
+  const host = safeHostname(initiator);
+  if (!host) return false;
+  for (const disabled of shieldState.disabledHosts) {
+    if (hostMatches(host, disabled)) return true;
+  }
+  return false;
+}
+
+function countBlock(webContentsId, host) {
+  if (!webContentsId) return;
+  let entry = shieldCounts.get(webContentsId);
+  if (!entry) {
+    entry = { blocked: 0, hosts: new Set() };
+    shieldCounts.set(webContentsId, entry);
+  }
+  entry.blocked += 1;
+  if (host && entry.hosts.size < 80) entry.hosts.add(host);
+}
+
+function attachShields(ses, label) {
+  ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+    try {
+      if (!shieldState.enabled) return callback({});
+      if (details.resourceType === 'mainFrame') return callback({});
+      if (isSiteDisabled(details.initiator || details.referrer || '')) return callback({});
+
+      const host = safeHostname(details.url);
+      if (host && isTrackerHost(host)) {
+        countBlock(details.webContentsId, host);
+        return callback({ cancel: true });
+      }
+    } catch {
+      /* never break web requests because of a shield bug */
+    }
+    return callback({});
+  });
+  // eslint-disable-next-line no-console
+  console.log(`[shields] attached to ${label}`);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Downloads (Chromium-managed)                                              */
+/* -------------------------------------------------------------------------- */
+
+const DOWNLOAD_DIR = path.join(app.getPath('downloads'), 'Brave Desktop');
+
+/** id -> { item, record } */
+const downloads = new Map();
+const downloadHistory = [];
+
+function broadcast(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function uniquePath(dir, fileName) {
+  fs.mkdirSync(dir, { recursive: true });
+  const clean = fileName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 160) || 'download';
+  const ext = path.extname(clean);
+  const base = path.basename(clean, ext);
+  let candidate = path.join(dir, clean);
+  let index = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, `${base} (${index})${ext}`);
+    index += 1;
+  }
+  return candidate;
+}
+
+function publicDownload(record) {
+  return {
+    id: record.id,
+    kind: record.kind,
+    fileName: record.fileName,
+    url: record.url,
+    state: record.state,
+    received: record.received,
+    total: record.total,
+    savePath: record.savePath,
+    startedAt: record.startedAt,
+  };
+}
+
+function attachDownloads(ses, label) {
+  ses.on('will-download', (_event, item) => {
+    const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const fileName = item.getFilename();
+    const savePath = uniquePath(DOWNLOAD_DIR, fileName);
+    item.setSavePath(savePath);
+
+    const record = {
+      id,
+      kind: 'file',
+      fileName,
+      url: item.getURL(),
+      state: 'progressing',
+      received: 0,
+      total: item.getTotalBytes(),
+      savePath,
+      startedAt: Date.now(),
+    };
+    downloads.set(id, { item, record });
+    downloadHistory.unshift(publicDownload(record));
+    broadcast('downloads:update', publicDownload(record));
+
+    const emit = () => {
+      record.received = item.getReceivedBytes();
+      record.total = item.getTotalBytes();
+      const index = downloadHistory.findIndex((entry) => entry.id === id);
+      if (index >= 0) downloadHistory[index] = publicDownload(record);
+      broadcast('downloads:update', publicDownload(record));
+    };
+
+    item.on('updated', (_e, state) => {
+      record.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+      emit();
+    });
+    item.once('done', (_e, state) => {
+      record.state = state;
+      emit();
+    });
+    // eslint-disable-next-line no-console
+    console.log(`[downloads ${label}] ${fileName} -> ${savePath}`);
+  });
+}
+
+function downloadAction(id, action) {
+  const entry = downloads.get(id);
+  if (!entry) {
+    const record = downloadHistory.find((item) => item.id === id);
+    if (!record) return false;
+    if (action === 'open') {
+      shell.openPath(record.savePath);
+      return true;
+    }
+    if (action === 'reveal') {
+      shell.showItemInFolder(record.savePath);
+      return true;
+    }
+    return false;
+  }
+  const { item, record } = entry;
+  switch (action) {
+    case 'pause':
+      if (item.canResume()) item.pause();
+      return true;
+    case 'resume':
+      if (item.canResume()) item.resume();
+      return true;
+    case 'cancel':
+      item.cancel();
+      return true;
+    case 'open':
+      shell.openPath(record.savePath);
+      return true;
+    case 'reveal':
+      shell.showItemInFolder(record.savePath);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  yt-dlp media bridge (YouTube / Vimeo / generic)                           */
+/* -------------------------------------------------------------------------- */
+
+function ytDlpPath() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'yt-dlp.exe'),
+    path.join(__dirname, 'bin', 'yt-dlp.exe'),
+    path.join(__dirname, '..', 'desktop', 'bin', 'yt-dlp.exe'),
+  ];
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
+}
+
+let ffmpegChecked = null;
+function ffmpegAvailable() {
+  if (ffmpegChecked !== null) return ffmpegChecked;
+  try {
+    const result = spawnSync('ffmpeg', ['-version'], { windowsHide: true, timeout: 5000 });
+    ffmpegChecked = result.status === 0;
+  } catch {
+    ffmpegChecked = false;
+  }
+  return ffmpegChecked;
+}
+
+const mediaJobs = new Map();
+
+function buildMediaOptions(info, hasFfmpeg) {
+  const formats = Array.isArray(info.formats) ? info.formats : [];
+  const progressiveHeights = Array.from(
+    new Set(
+      formats
+        .filter(
+          (format) =>
+            format.vcodec &&
+            format.vcodec !== 'none' &&
+            format.acodec &&
+            format.acodec !== 'none' &&
+            Number.isFinite(format.height)
+        )
+        .map((format) => format.height)
+    )
+  ).sort((a, b) => b - a);
+
+  const options = [
+    {
+      id: 'best',
+      label: 'Best single file (MP4)',
+      selector: 'b[ext=mp4]/b',
+      kind: 'video',
+      note: 'No re-encode, plays everywhere',
+    },
+  ];
+
+  for (const height of progressiveHeights.slice(0, 4)) {
+    if (height < 360) continue;
+    options.push({
+      id: `p${height}`,
+      label: `${height}p · single file`,
+      selector: `b[height<=${height}][ext=mp4]/b[height<=${height}]/b`,
+      kind: 'video',
+      note: 'No re-encode',
+    });
+  }
+
+  if (hasFfmpeg) {
+    const maxHeight = Math.max(0, ...formats.map((format) => format.height || 0));
+    for (const height of [2160, 1440, 1080, 720]) {
+      if (height > maxHeight || progressiveHeights.includes(height)) continue;
+      options.push({
+        id: `m${height}`,
+        label: `${height}p · merge best streams`,
+        selector: `bv*[height<=${height}]+ba/b[height<=${height}]`,
+        kind: 'video',
+        note: 'Uses your installed ffmpeg',
+      });
+    }
+  }
+
+  options.push({
+    id: 'audio-m4a',
+    label: 'Audio only · M4A',
+    selector: 'ba[ext=m4a]/ba/b',
+    kind: 'audio',
+    note: 'Original audio stream, no re-encode',
+  });
+
+  return options;
+}
+
+function probeMedia(rawUrl) {
+  return new Promise((resolve) => {
+    const binary = ytDlpPath();
+    if (!binary) {
+      resolve({
+        ok: false,
+        error:
+          'yt-dlp binary is missing from this build. Reinstall the EXE, or run the desktop app from the CI artifact that bundles it.',
+        options: [],
+        ffmpeg: ffmpegAvailable(),
+      });
+      return;
+    }
+
+    const args = ['-J', '--no-warnings', '--no-playlist', '--no-cache-dir', rawUrl];
+    const child = spawn(binary, args, { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill();
+        resolve({ ok: false, error: 'yt-dlp timed out after 90 seconds.', options: [] });
+      }
+    }, 90_000);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ok: false, error: `Could not start yt-dlp: ${error.message}`, options: [] });
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        const lastLine = stderr.trim().split('\n').filter(Boolean).pop();
+        resolve({
+          ok: false,
+          error: lastLine || `yt-dlp exited with code ${code}.`,
+          options: [],
+          ffmpeg: ffmpegAvailable(),
+        });
+        return;
+      }
+      try {
+        const info = JSON.parse(stdout);
+        const hasFfmpeg = ffmpegAvailable();
+        resolve({
+          ok: true,
+          title: info.title || 'Untitled media',
+          uploader: info.uploader || info.channel || info.creator || '',
+          duration: info.duration || 0,
+          thumbnail: info.thumbnail || '',
+          webpageUrl: info.webpage_url || rawUrl,
+          extractor: info.extractor_key || info.extractor || '',
+          options: buildMediaOptions(info, hasFfmpeg),
+          ffmpeg: hasFfmpeg,
+        });
+      } catch (error) {
+        resolve({ ok: false, error: `Could not read yt-dlp output: ${error.message}`, options: [] });
+      }
+    });
+  });
+}
+
+function startMediaDownload(payload) {
+  const binary = ytDlpPath();
+  if (!binary) {
+    return { ok: false, error: 'yt-dlp binary is missing from this build.' };
+  }
+  const url = String(payload.url || '');
+  if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'Only http(s) URLs can be downloaded.' };
+
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const id = `yt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const selector = payload.selector || 'b[ext=mp4]/b';
+  const title = payload.title || 'Media';
+  const outputTemplate = path.join(DOWNLOAD_DIR, '%(title).120B [%(id)s].%(ext)s');
+
+  const args = [
+    '--no-playlist',
+    '--newline',
+    '--windows-filenames',
+    '--no-mtime',
+    '--no-cache-dir',
+    '--no-color',
+    '-f',
+    selector,
+    '-o',
+    outputTemplate,
+    url,
+  ];
+
+  const child = spawn(binary, args, { windowsHide: true });
+  const job = {
+    id,
+    title,
+    sourceUrl: url,
+    percent: 0,
+    status: 'downloading',
+    filePath: null,
+    error: null,
+    kind: 'media',
+  };
+  const entry = { child, job, lastEmit: 0 };
+  mediaJobs.set(id, entry);
+  broadcast('media:progress', { ...job });
+
+  let stderr = '';
+  const emit = (force = false) => {
+    const now = Date.now();
+    if (!force && now - entry.lastEmit < 120) return;
+    entry.lastEmit = now;
+    broadcast('media:progress', { ...job });
+  };
+
+  const handleLine = (line) => {
+    const percentMatch = line.match(/\[download\]\s+([\d.]+)%/);
+    if (percentMatch) {
+      job.percent = Math.min(100, Number(percentMatch[1]));
+      emit();
+    }
+    const destinationMatch = line.match(/\[download\]\s+Destination:\s*(.+)$/);
+    if (destinationMatch) {
+      job.filePath = destinationMatch[1].trim();
+    }
+    const alreadyMatch = line.match(/\[download\]\s+(.+?) has already been downloaded/);
+    if (alreadyMatch) {
+      job.filePath = alreadyMatch[1].trim();
+      job.percent = 100;
+    }
+  };
+
+  let stdoutBuffer = '';
+  child.stdout.on('data', (chunk) => {
+    stdoutBuffer += chunk.toString();
+    const lines = stdoutBuffer.split(/\r?\n/);
+    stdoutBuffer = lines.pop() || '';
+    lines.forEach(handleLine);
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString();
+    const lines = stderr.split(/\r?\n/);
+    stderr = lines.pop() || '';
+    lines.forEach(handleLine);
+  });
+  child.on('error', (error) => {
+    job.status = 'failed';
+    job.error = error.message;
+    emit(true);
+    mediaJobs.delete(id);
+  });
+  child.on('close', (code) => {
+    if (job.status === 'cancelled') {
+      emit(true);
+      mediaJobs.delete(id);
+      return;
+    }
+    if (code === 0) {
+      job.status = 'completed';
+      job.percent = 100;
+      if (!job.filePath) {
+        // Find the newest file in the download folder as a fallback.
+        try {
+          const files = fs
+            .readdirSync(DOWNLOAD_DIR)
+            .map((name) => ({ name, mtime: fs.statSync(path.join(DOWNLOAD_DIR, name)).mtimeMs }))
+            .sort((a, b) => b.mtime - a.mtime);
+          if (files[0]) job.filePath = path.join(DOWNLOAD_DIR, files[0].name);
+        } catch {
+          /* ignore */
+        }
+      }
+    } else {
+      job.status = 'failed';
+      job.error = stderr.trim().split('\n').filter(Boolean).pop() || `yt-dlp exited with code ${code}.`;
+    }
+    emit(true);
+    mediaJobs.delete(id);
+  });
+
+  return { ok: true, id };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Proxy routing (real, user-supplied)                                       */
+/* -------------------------------------------------------------------------- */
+
+async function setProxy(payload) {
+  const enabled = Boolean(payload && payload.enabled);
+  const rules = String((payload && payload.rules) || '').trim();
+  if (enabled && !rules) return { ok: false, error: 'Enter a proxy like socks5://127.0.0.1:1080' };
+  const config = enabled ? { mode: 'fixed_servers', proxyRules: rules } : { mode: 'direct' };
+  try {
+    await session.defaultSession.setProxy(config);
+    await session.fromPartition(PRIVATE_PARTITION).setProxy(config);
+    return { ok: true, enabled, rules: enabled ? rules : '' };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Window                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 940,
+    minHeight: 600,
+    backgroundColor: '#0f1115',
+    title: 'Brave Desktop',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+      spellcheck: true,
+      safeDialogs: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (!SMOKE_TEST) mainWindow.show();
+  });
+
+  if (SMOKE_TEST) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          const result = await mainWindow.webContents.executeJavaScript(
+            `(() => ({
+              mounted: (document.getElementById('root')?.children.length || 0) > 0,
+              text: (document.body.innerText || '').slice(0, 200),
+              title: document.title
+            }))()`
+          );
+          const ok = Boolean(result && result.mounted && /Brave Desktop/.test(result.text));
+          // eslint-disable-next-line no-console
+          console.log(`[smoke] mounted=${result?.mounted} title=${JSON.stringify(result?.title)} ok=${ok}`);
+          app.exit(ok ? 0 : 1);
+        } catch (error) {
+          // eslint-disable-next-line no-console
+          console.error('[smoke] renderer evaluation failed', error);
+          app.exit(1);
+        }
+      }, 1500);
+    });
+    setTimeout(() => {
+      // eslint-disable-next-line no-console
+      console.error('[smoke] timed out before the renderer mounted');
+      app.exit(1);
+    }, 45_000);
+  }
+
+  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    // Only allow our two known partitions (persistent default + private).
+    if (params.partition && params.partition !== PRIVATE_PARTITION) {
+      params.partition = PRIVATE_PARTITION;
+    }
+  });
+
+  // Keep the shell itself on the local renderer; anything else opens externally.
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+  });
+
+  if (isDev && process.env.BRAVE_DESKTOP_DEV_URL) {
+    mainWindow.loadURL(process.env.BRAVE_DESKTOP_DEV_URL);
+  } else {
+    // A privileged app:// origin keeps ES modules, CSP and the preload bridge
+    // working exactly like a normal site (file:// trips Chromium's CORS rules).
+    mainWindow.loadURL('app://brave/desktop.html');
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.enableSandbox();
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+};
+
+function registerAppProtocol() {
+  const root = path.join(__dirname, 'app');
+  protocol.handle('app', async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      let relative = decodeURIComponent(parsed.pathname);
+      if (!relative || relative === '/') relative = '/desktop.html';
+      const resolved = path.normalize(path.join(root, relative));
+      if (!resolved.startsWith(root + path.sep)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      const data = await fs.promises.readFile(resolved);
+      return new Response(data, {
+        headers: { 'content-type': MIME_TYPES[path.extname(resolved).toLowerCase()] || 'application/octet-stream' },
+      });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+app.whenReady().then(() => {
+  app.setAppUserModelId(APP_ID);
+  registerAppProtocol();
+
+  const privateSession = session.fromPartition(PRIVATE_PARTITION);
+  attachShields(session.defaultSession, 'default');
+  attachShields(privateSession, 'private');
+  attachDownloads(session.defaultSession, 'default');
+  attachDownloads(privateSession, 'private');
+
+  const allow = new Set(['media', 'fullscreen', 'notifications', 'clipboard-sanitized-write']);
+  const permissionHandler = (contents, permission, callback) => callback(allow.has(permission));
+  session.defaultSession.setPermissionRequestHandler(permissionHandler);
+  privateSession.setPermissionRequestHandler(permissionHandler);
+
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return;
+
+    contents.setWindowOpenHandler(({ url }) => {
+      broadcast('open-url', url);
+      return { action: 'deny' };
+    });
+
+    contents.on('destroyed', () => {
+      shieldCounts.delete(contents.id);
+    });
+
+    contents.on('context-menu', (_e, params) => {
+      const template = [
+        { label: 'Back', enabled: contents.canGoBack(), click: () => contents.goBack() },
+        { label: 'Forward', enabled: contents.canGoForward(), click: () => contents.goForward() },
+        { label: 'Reload', click: () => contents.reload() },
+        { type: 'separator' },
+      ];
+      if (params.linkURL) {
+        template.push(
+          {
+            label: 'Open link in new tab',
+            click: () => broadcast('open-url', params.linkURL),
+          },
+          {
+            label: 'Copy link address',
+            click: () => clipboard.writeText(params.linkURL),
+          },
+          { type: 'separator' }
+        );
+      }
+      if (params.selectionText) {
+        template.push({ role: 'copy', label: 'Copy' }, { type: 'separator' });
+      }
+      template.push({
+        label: 'Inspect element',
+        click: () => contents.inspectElement(params.x, params.y),
+      });
+      Menu.buildFromTemplate(template).popup();
+    });
+  });
+
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+/* -------------------------------------------------------------------------- */
+/*  IPC                                                                       */
+/* -------------------------------------------------------------------------- */
+
+ipcMain.handle('app:info', () => ({
+  version: app.getVersion(),
+  electron: process.versions.electron,
+  platform: process.platform,
+  downloadDir: DOWNLOAD_DIR,
+  ytDlp: Boolean(ytDlpPath()),
+  ffmpeg: ffmpegAvailable(),
+  privatePartition: PRIVATE_PARTITION,
+  userData: app.getPath('userData'),
+}));
+
+ipcMain.handle('app:openExternal', (_event, url) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    shell.openExternal(url);
+    return true;
+  }
+  return false;
+});
+
+ipcMain.handle('app:openPath', (_event, target) => {
+  const value = String(target || '');
+  if (!value) return false;
+  shell.openPath(value);
+  return true;
+});
+
+ipcMain.handle('app:showItem', (_event, target) => {
+  if (target) shell.showItemInFolder(String(target));
+  return true;
+});
+
+ipcMain.handle('shield:set', (_event, payload) => {
+  if (typeof payload.enabled === 'boolean') shieldState.enabled = payload.enabled;
+  if (typeof payload.httpsUpgrade === 'boolean') shieldState.httpsUpgrade = payload.httpsUpgrade;
+  if (Array.isArray(payload.disabledHosts)) {
+    shieldState.disabledHosts = new Set(
+      payload.disabledHosts.map((host) => String(host).toLowerCase()).filter(Boolean)
+    );
+  }
+  return {
+    enabled: shieldState.enabled,
+    httpsUpgrade: shieldState.httpsUpgrade,
+    disabledHosts: Array.from(shieldState.disabledHosts),
+  };
+});
+
+ipcMain.handle('shield:stats', (_event, webContentsId) => {
+  const entry = shieldCounts.get(Number(webContentsId));
+  return entry
+    ? { blocked: entry.blocked, hosts: Array.from(entry.hosts).slice(0, 40) }
+    : { blocked: 0, hosts: [] };
+});
+
+ipcMain.handle('shield:resetStats', (_event, webContentsId) => {
+  shieldCounts.delete(Number(webContentsId));
+  return true;
+});
+
+ipcMain.handle('downloads:list', () => downloadHistory.slice(0, 80));
+
+ipcMain.handle('downloads:action', (_event, payload) => {
+  const { id, action } = payload || {};
+  return downloadAction(String(id), String(action));
+});
+
+ipcMain.handle('downloads:clear', () => {
+  downloadHistory.length = 0;
+  broadcast('downloads:update', { clear: true });
+  return true;
+});
+
+ipcMain.handle('media:available', () => ({
+  ytDlp: Boolean(ytDlpPath()),
+  ffmpeg: ffmpegAvailable(),
+  downloadDir: DOWNLOAD_DIR,
+}));
+
+ipcMain.handle('media:probe', (_event, url) => probeMedia(String(url || '')));
+
+ipcMain.handle('media:download', (_event, payload) => startMediaDownload(payload || {}));
+
+ipcMain.handle('media:cancel', (_event, id) => {
+  const entry = mediaJobs.get(String(id));
+  if (!entry) return false;
+  entry.job.status = 'cancelled';
+  entry.child.kill();
+  return true;
+});
+
+ipcMain.handle('proxy:set', (_event, payload) => setProxy(payload));
+
+ipcMain.handle('window:minimize', () => mainWindow && mainWindow.minimize());
+ipcMain.handle('window:maximize', () => {
+  if (!mainWindow) return false;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+  return mainWindow.isMaximized();
+});
+ipcMain.handle('window:close', () => mainWindow && mainWindow.close());

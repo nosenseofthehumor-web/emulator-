@@ -1,0 +1,89 @@
+name: Brave Desktop (Windows EXE)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: brave-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-exe:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build desktop renderer
+        run: npm run build:desktop
+
+      - name: Install Electron toolchain
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Download yt-dlp
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/bin | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "desktop/bin/yt-dlp.exe"
+          $size = (Get-Item desktop/bin/yt-dlp.exe).Length
+          Write-Host "yt-dlp.exe: $size bytes"
+          if ($size -lt 1000000) { throw "yt-dlp download looks wrong ($size bytes)" }
+
+      - name: Smoke-test the renderer inside Electron
+        working-directory: desktop
+        env:
+          ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+        run: npx --no-install electron . --smoke
+
+      - name: Package portable Windows EXE
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx --no-install electron-builder --win portable --publish never
+
+      - name: Verify artifact
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/dist/*.exe | Select-Object -First 1
+          if (-not $exe) { throw "No EXE was produced" }
+          if ($exe.Length -lt 30MB) { throw "EXE looks too small: $($exe.Length) bytes" }
+          $exe | Format-List FullName, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BraveDesktop-windows-x64
+          path: desktop/dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $tag = "desktop-v$version"
+          $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
+          Write-Host "Publishing $exe as $tag"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $exe --title "Brave Desktop $version — Windows EXE" --notes-file desktop/RELEASE_NOTES.md
+          } else {
+            gh release upload $tag $exe --clobber
+            gh release edit $tag --title "Brave Desktop $version — Windows EXE" --notes-file desktop/RELEASE_NOTES.md
+          }
