@@ -21,7 +21,7 @@ const TEMPLATE = path.join(HERE, 'index.html');
 const OUT_DIR = path.join(HERE, 'public');
 
 async function fetchBytes(url, label) {
-  const response = await fetch(url, { redirect: 'follow' });
+  const response = await fetch(url, { redirect: 'follow', cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Could not download ${label}: HTTP ${response.status}`);
   }
@@ -30,8 +30,37 @@ async function fetchBytes(url, label) {
   return buffer;
 }
 
-async function readManifest() {
-  const url = `https://github.com/${REPO}/raw/${REF}/manifest.json`;
+/**
+ * Resolve the current vela-artifact commit. Fetching through the branch name
+ * can return a cached manifest for a few minutes after a new build; a commit
+ * SHA is immutable and always points at the package the manifest describes.
+ */
+async function resolveArtifactRef() {
+  try {
+    const response = await fetch(`https://api.github.com/repos/${REPO}/git/ref/heads/${REF}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'vela-download-build',
+      },
+      cache: 'no-store',
+    });
+    if (response.ok) {
+      const payload = await response.json();
+      const sha = payload && payload.object && payload.object.sha;
+      if (typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)) {
+        console.log(`Artifact ref: ${sha}`);
+        return sha;
+      }
+    }
+  } catch (error) {
+    console.warn(`Could not resolve the artifact commit: ${error.message}`);
+  }
+  console.warn(`Falling back to the ${REF} branch.`);
+  return REF;
+}
+
+async function readManifest(ref) {
+  const url = `https://github.com/${REPO}/raw/${ref}/manifest.json`;
   const buffer = await fetchBytes(url, 'manifest.json');
   const manifest = JSON.parse(buffer.toString('utf8'));
   if (
@@ -63,11 +92,12 @@ async function loadLocalPackage() {
 }
 
 async function loadRemotePackage() {
-  const manifest = await readManifest();
+  const ref = await resolveArtifactRef();
+  const manifest = await readManifest(ref);
   const chunks = [];
   for (let index = 0; index < manifest.parts; index += 1) {
     const part = `part-${String(index).padStart(3, '0')}.bin`;
-    chunks.push(await fetchBytes(`https://github.com/${REPO}/raw/${REF}/${part}`, part));
+    chunks.push(await fetchBytes(`https://github.com/${REPO}/raw/${ref}/${part}`, part));
   }
   return {
     name: manifest.name,
