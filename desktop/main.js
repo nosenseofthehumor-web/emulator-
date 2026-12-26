@@ -652,13 +652,35 @@ function createWindow() {
           const result = await mainWindow.webContents.executeJavaScript(
             `(() => ({
               mounted: (document.getElementById('root')?.children.length || 0) > 0,
+              bridge: typeof window.braveDesktop === 'object' && typeof window.braveDesktop.media?.probe === 'function',
               text: (document.body.innerText || '').slice(0, 200),
               title: document.title
             }))()`
           );
-          const ok = Boolean(result && result.mounted && /Brave Desktop/.test(result.text));
+          const ok = Boolean(
+            result && result.mounted && result.bridge && /Brave Desktop/.test(result.text)
+          );
+          const payload = {
+            ok,
+            mounted: Boolean(result?.mounted),
+            bridge: Boolean(result?.bridge),
+            ytDlp: Boolean(ytDlpPath()),
+            packaged: app.isPackaged,
+            title: result?.title || '',
+            appPath: __dirname,
+            platform: process.platform,
+            at: new Date().toISOString(),
+          };
           // eslint-disable-next-line no-console
-          console.log(`[smoke] mounted=${result?.mounted} title=${JSON.stringify(result?.title)} ok=${ok}`);
+          console.log(`[smoke] ${JSON.stringify(payload)}`);
+          if (process.env.BRAVE_SMOKE_FILE) {
+            try {
+              fs.writeFileSync(process.env.BRAVE_SMOKE_FILE, JSON.stringify(payload, null, 2));
+            } catch (error) {
+              // eslint-disable-next-line no-console
+              console.error('[smoke] could not write result file', error);
+            }
+          }
           app.exit(ok ? 0 : 1);
         } catch (error) {
           // eslint-disable-next-line no-console

@@ -71,6 +71,30 @@ jobs:
           if ($exe.Length -lt 30MB) { throw "EXE looks too small: $($exe.Length) bytes" }
           $exe | Format-List FullName, Length
 
+      - name: Smoke-test the packaged EXE
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem desktop/dist/*.exe | Select-Object -First 1).FullName
+          $smokeFile = Join-Path $env:RUNNER_TEMP 'brave-desktop-smoke.json'
+          Remove-Item $smokeFile -ErrorAction SilentlyContinue
+          $env:BRAVE_SMOKE_FILE = $smokeFile
+          Write-Host "Launching $exe --smoke"
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -PassThru
+          $deadline = (Get-Date).AddSeconds(90)
+          while (-not (Test-Path $smokeFile) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not (Test-Path $smokeFile)) {
+            throw "Packaged EXE did not report a smoke result. PID=$($process.Id)"
+          }
+          $result = Get-Content $smokeFile -Raw | ConvertFrom-Json
+          $result | Format-List
+          if (-not $result.ok) { throw "Packaged EXE renderer did not mount" }
+          if (-not $result.bridge) { throw "Preload bridge missing in packaged EXE" }
+          if (-not $result.ytDlp) { throw "yt-dlp.exe missing from packaged resources" }
+          if (-not $result.packaged) { throw "Smoke run was not the packaged app" }
+          Write-Host "Packaged EXE smoke test passed."
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
