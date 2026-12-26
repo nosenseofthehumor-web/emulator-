@@ -5,6 +5,7 @@ import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 import {runCodespaceLifecycle} from './api/codespace.js';
+import mediaHandler from './api/media.js';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 
@@ -20,6 +21,29 @@ export default defineConfig(() => {
             if (!req.url || !req.url.startsWith('/api/')) return next();
             const parsed = new URL(req.url, 'http://localhost');
             const pathname = parsed.pathname;
+            if (pathname === '/api/media') {
+              const chunks: Buffer[] = [];
+              req.on('data', (chunk: Buffer) => chunks.push(chunk));
+              req.on('end', async () => {
+                const shimMediaReq = Object.assign(req, {
+                  body: chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined,
+                });
+                const shimMediaRes = {
+                  statusCode: 200,
+                  setHeader: (k: string, v: string) => res.setHeader(k, v),
+                  status: (code: number) => {
+                    res.statusCode = code;
+                    return shimMediaRes;
+                  },
+                  end: (body?: string) => {
+                    res.statusCode = shimMediaRes.statusCode;
+                    res.end(body);
+                  },
+                };
+                await mediaHandler(shimMediaReq as never, shimMediaRes as never);
+              });
+              return;
+            }
             if (
               pathname !== '/api/codespace' &&
               pathname !== '/api/wake' &&
