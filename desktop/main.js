@@ -651,10 +651,28 @@ function createWindow() {
   });
 
   if (SMOKE_TEST) {
+    let guestAttached = false;
+    let guestFinished = false;
+    const smokeConsole = [];
+    mainWindow.webContents.on('console-message', (_event, level, message) => {
+      if (smokeConsole.length < 30) smokeConsole.push(`${level}: ${String(message).slice(0, 300)}`);
+    });
+    mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
+      guestAttached = true;
+      smokeConsole.push('guest:attached');
+      guest.on('did-finish-load', () => {
+        guestFinished = true;
+        smokeConsole.push(`guest:finish:${guest.getURL()}`);
+      });
+      guest.on('did-fail-load', (_event2, code, description, url) => {
+        smokeConsole.push(`guest:fail:${code}:${description}:${url}`);
+      });
+    });
     mainWindow.webContents.once('did-finish-load', () => {
       const smokeUrl = process.env.BRAVE_SMOKE_URL || '';
       if (smokeUrl) {
-        setTimeout(() => broadcast('open-url', smokeUrl), 700);
+        setTimeout(() => broadcast('open-url', smokeUrl), 2500);
+        setTimeout(() => broadcast('open-url', smokeUrl), 5000);
       }
       setTimeout(async () => {
         try {
@@ -679,6 +697,7 @@ function createWindow() {
                 guestUrl,
                 guestTitle,
                 infoVersion: info?.version || '',
+                tabCount: document.querySelectorAll('[role="tab"]').length,
                 text: (document.body.innerText || '').slice(0, 200),
                 title: document.title
               };
@@ -699,9 +718,13 @@ function createWindow() {
             mounted: Boolean(result?.mounted),
             bridge: Boolean(result?.bridge),
             webview: Boolean(result?.webview),
+            guestAttached,
+            guestFinished,
             guestUrl: result?.guestUrl || '',
             guestTitle: result?.guestTitle || '',
+            tabCount: result?.tabCount || 0,
             infoVersion: result?.infoVersion || '',
+            console: smokeConsole.slice(-15),
             ytDlp: Boolean(ytDlpPath()),
             packaged: app.isPackaged,
             title: result?.title || '',

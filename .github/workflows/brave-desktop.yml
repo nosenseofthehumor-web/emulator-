@@ -57,10 +57,22 @@ jobs:
 
       - name: Smoke-test the renderer inside Electron
         working-directory: desktop
+        shell: pwsh
         env:
           ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
           BRAVE_SMOKE_URL: 'https://example.com/'
-        run: npx --no-install electron . --smoke
+          BRAVE_SMOKE_FILE: '${{ runner.temp }}\source-smoke.json'
+        run: |
+          npx --no-install electron . --smoke
+          $code = $LASTEXITCODE
+          if (Test-Path $env:BRAVE_SMOKE_FILE) {
+            $payload = Get-Content $env:BRAVE_SMOKE_FILE -Raw
+            Write-Host $payload
+            if ($code -ne 0) { Write-Host "::error title=Source smoke failed::$payload" }
+          } else {
+            Write-Host "::error title=Source smoke failed::no result file (exit $code)"
+          }
+          exit $code
 
       - name: Package portable Windows EXE
         working-directory: desktop
