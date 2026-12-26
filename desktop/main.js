@@ -312,12 +312,11 @@ function youtubeAdScript() {
     }
   };
 
-  const api = { timer: null, observer: null };
+  const api = { timer: null, active: true };
   const stop = () => {
+    api.active = false;
     if (api.timer) clearInterval(api.timer);
-    if (api.observer) api.observer.disconnect();
     api.timer = null;
-    api.observer = null;
     const style = document.getElementById(styleId);
     if (style) style.remove();
     for (const selector of selectors) {
@@ -330,13 +329,16 @@ function youtubeAdScript() {
       }
     }
   };
-  const tick = () => { hideAds(); skipAds(); };
+  const tick = () => {
+    if (!api.active || document.hidden) return;
+    hideAds();
+    skipAds();
+  };
   const start = () => {
     stop();
+    api.active = true;
     tick();
-    api.timer = setInterval(tick, 800);
-    api.observer = new MutationObserver(tick);
-    api.observer.observe(document.documentElement, { childList: true, subtree: true });
+    api.timer = setInterval(tick, 500);
   };
 
   api.start = start;
