@@ -1,7 +1,7 @@
 {
   "name": "vela-browser",
   "productName": "Vela Browser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Vela Browser \u2014 an independent privacy-first Windows browser with Shields, media extraction and a proxy tunnel.",
   "main": "main.js",
   "author": "Vela Browser",

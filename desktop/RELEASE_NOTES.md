@@ -1,7 +1,7 @@
 # Vela Browser for Windows
 
 Vela is an independent Windows browser: Electron + Chromium underneath, its own interface, icon
-and defaults. It is **not** Brave and carries no Brave branding.
+and defaults.
 
 **Portable EXE** — double-click to run, no installer, no emulator, no Android.
 
@@ -28,7 +28,7 @@ download if the file was quarantined. No reinstall and no build-artifact hunt re
 
 ## Honest scope
 
-- Independent prototype; not affiliated with Brave Software.
+- Independent prototype with its own product identity.
 - Shields use a curated list, not a full ad-block engine.
 - VPN regions are UI-only; only the proxy field changes real routing.
 - Rewards/BAT figures are simulated locally.

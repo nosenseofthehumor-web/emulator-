@@ -1351,7 +1351,7 @@ export function SettingsModal({
         <p className="text-[11px] leading-relaxed text-slate-400">
           Vela Browser is an independent browser built in this repository: Electron + Chromium underneath,
           its own interface, icon and product defaults. Shields, Rewards and the VPN panel are Vela features
-          — it is not the official Brave browser and carries no Brave branding.
+          — its own product, with no branding borrowed from another browser.
         </p>
         <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
           Windows SmartScreen will warn about an unsigned EXE. Choose <em>More info → Run anyway</em>. The

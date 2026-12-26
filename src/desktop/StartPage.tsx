@@ -86,7 +86,7 @@ export function StartPage({
           <img
             src={iconUrl}
             alt="Vela Browser"
-            className="h-14 w-14 rounded-2xl shadow-[0_18px_50px_-18px_rgba(251,84,43,0.8)]"
+            className="h-14 w-14 rounded-2xl shadow-[0_18px_50px_-18px_rgba(45,212,191,0.65)]"
           />
           <div>
             <h1 className="text-[28px] font-semibold tracking-tight text-white">

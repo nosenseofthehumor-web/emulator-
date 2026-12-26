@@ -1,7 +1,7 @@
 # Vela Browser (Windows)
 
 Vela is its own browser: Electron + Chromium underneath, a Vela interface, Vela icon and Vela
-defaults. It is **not** Brave, not a Brave rebrand, and no Brave branding ships in the app.
+defaults. It has no branding borrowed from any other browser.
 
 The portable Windows EXE is delivered directly in this workspace (see the session message), not
 through a release page.

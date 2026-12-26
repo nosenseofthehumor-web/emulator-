@@ -362,7 +362,7 @@ function validateMediaEngine(binary) {
   try {
     const result = spawnSync(binary, ['--version'], {
       windowsHide: true,
-      timeout: 20_000,
+      timeout: 8_000,
       encoding: 'utf8',
     });
     const version = String(result.stdout || '').trim();
@@ -596,7 +596,7 @@ function probeMedia(rawUrl) {
       resolve({
         ok: false,
         error:
-          'The media engine is not installed yet. Open Media and choose Repair to extract or download it.',
+          'The media engine is not installed yet. Open Media and press Install media engine.',
         options: [],
         ffmpeg: ffmpegAvailable(),
       });
@@ -666,7 +666,7 @@ function probeMedia(rawUrl) {
 function startMediaDownload(payload) {
   const binary = mediaEnginePath();
   if (!binary) {
-    return { ok: false, error: 'The media engine is not installed yet. Open Media and choose Repair.' };
+    return { ok: false, error: 'The media engine is not installed yet. Open Media and press Install media engine.' };
   }
   const url = String(payload.url || '');
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'Only http(s) URLs can be downloaded.' };
