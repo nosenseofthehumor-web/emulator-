@@ -188,7 +188,14 @@ function isYoutubeAdUrl(rawUrl) {
   try {
     const url = new URL(rawUrl);
     const host = url.hostname.replace(/^www\./i, '').toLowerCase();
-    if (host !== 'youtube.com' && !host.endsWith('.youtube.com')) return false;
+    if (
+      host !== 'youtube.com' &&
+      !host.endsWith('.youtube.com') &&
+      host !== 'youtube-nocookie.com' &&
+      !host.endsWith('.youtube-nocookie.com')
+    ) {
+      return false;
+    }
     const pathname = url.pathname.toLowerCase();
     return (
       pathname.startsWith('/api/stats/ads') ||
@@ -262,7 +269,12 @@ const youtubeAdCssKeys = new Map();
 function isYoutubePage(rawUrl) {
   try {
     const host = new URL(rawUrl).hostname.replace(/^www\./i, '').toLowerCase();
-    return host === 'youtube.com' || host.endsWith('.youtube.com');
+    return (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com')
+    );
   } catch {
     return false;
   }
