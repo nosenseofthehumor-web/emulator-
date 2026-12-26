@@ -32,10 +32,6 @@
     ],
     "extraResources": [
       {
-        "from": "bin/yt-dlp.exe",
-        "to": "yt-dlp.exe"
-      },
-      {
         "from": "bin/media-engine.bin",
         "to": "media-engine.bin"
       }
@@ -57,6 +53,9 @@
       "artifactName": "VelaBrowser-${version}-portable.exe",
       "requestExecutionLevel": "user"
     },
-    "executableName": "Vela"
+    "executableName": "Vela",
+    "electronLanguages": [
+      "en-US"
+    ]
   }
 }
