@@ -1499,7 +1499,11 @@ function createWindow() {
       void applyYoutubeAds(guest);
     };
     guest.on('did-finish-load', refresh);
-    guest.on('did-navigate', refresh);
+    guest.on('did-navigate', () => {
+      // A full navigation drops CSS inserted into the previous document.
+      youtubeAdCssKeys.delete(guest.id);
+      refresh();
+    });
     guest.on('did-navigate-in-page', refresh);
     guest.on('destroyed', () => {
       youtubeAdCssKeys.delete(guest.id);

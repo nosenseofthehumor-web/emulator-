@@ -777,7 +777,7 @@ export function MediaPanel({
         </div>
         <p className="text-[10px] leading-relaxed text-slate-600">
           {cookiesFromBrowser === 'vela'
-            ? 'Sign in to the site in a Vela tab first. Vela passes a temporary cookie file to the downloader and deletes it when the job ends.'
+            ? 'Sign in to the site in a normal Vela tab first. Vela passes only that site’s cookies to the downloader in a temporary file, then deletes it when the job ends.'
             : 'Cookies are read directly from the browser you choose.'}
         </p>
       </div>
